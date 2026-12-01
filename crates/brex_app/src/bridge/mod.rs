@@ -1699,6 +1699,24 @@ impl AppState {
                     self.select_tab(id);
                 }
             }
+            "pane_nav" => {
+                if let (Some(id), Some(action)) = (
+                    msg.get("tabId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()),
+                    msg.get("action").and_then(|v| v.as_str()),
+                ) {
+                    self.select_tab(id);
+                    match action {
+                        "back" => self.emit(HostCommand::TabGoBack { tab_id: id }),
+                        "forward" => self.emit(HostCommand::TabGoForward { tab_id: id }),
+                        "reload" => self.emit(HostCommand::TabReload {
+                            tab_id: id,
+                            ignore_cache: false,
+                        }),
+                        "stop" => self.emit(HostCommand::StopTabLoading { tab_id: id }),
+                        _ => {}
+                    }
+                }
+            }
             "new_tab" => {
                 let priv_flag = msg.get("private").and_then(|v| v.as_bool()).unwrap_or(false);
                 let u = msg.get("url").and_then(|v| v.as_str()).unwrap_or("");

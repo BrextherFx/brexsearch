@@ -508,7 +508,7 @@
             ? ""
             : `<div class="group-children">
                 ${childGrps.map((cg) => renderGroupTree(cg, depth + 1)).join("")}
-                ${gtabs.map((t, i) => renderTabRowHtml(t, i, sets)).join("")}
+                ${renderTabListOrSplits(gtabs, sets, s)}
               </div>`
         }
       </div>`;
@@ -524,7 +524,7 @@
     const tabsEl = document.getElementById("tabs-section");
     tabsEl.innerHTML =
       (pins.length > 0 || folders.length > 0 || rootGroups.length > 0 ? `<div class="section-divider"></div>` : "") +
-      ungrouped.map((t, i) => renderTabRowHtml(t, i, sets)).join("");
+      renderTabListOrSplits(ungrouped, sets, s);
 
     const newBtn = document.getElementById("btn-new-tab");
     newBtn.innerHTML = `<span class="addr-icon">${icon("plus")}</span><span>New Tab</span>`;
@@ -866,6 +866,40 @@
       </div>`;
   }
 
+  function renderTabListOrSplits(list, sets, s) {
+    const splitMap = new Map(
+      (s.splits || []).filter((sp) => sp.tabIds && sp.tabIds.length > 1).map((sp) => [sp.id, sp])
+    );
+    const tabById = new Map((s.tabs || []).map((t) => [t.id, t]));
+    const renderedSplits = new Set();
+    let out = "";
+    list.forEach((t, idx) => {
+      const sp = t.splitId ? splitMap.get(t.splitId) : null;
+      if (sp) {
+        if (renderedSplits.has(sp.id)) return;
+        renderedSplits.add(sp.id);
+        const halves = sp.tabIds.map((pid) => tabById.get(pid)).filter(Boolean);
+        if (halves.length > 1) {
+          out += `<div class="split-tab-pill" data-split-group="${sp.id}">
+            ${halves
+              .map((pt) => {
+                const pTitle = pt.customName || pt.title || hostOf(pt.url) || "New Tab";
+                return `<div class="split-tab-half ${pt.id === s.activeTabId ? "active" : ""}" data-tab="${pt.id}" title="${esc(pt.url || pTitle)}">
+                  ${tabGlyphHtml(pt)}
+                  <span class="tab-title">${esc(pTitle)}</span>
+                  <button class="tab-close" data-close-tab="${pt.id}" title="Close Split Pane">${icon("close")}</button>
+                </div>`;
+              })
+              .join("")}
+          </div>`;
+          return;
+        }
+      }
+      out += renderTabRowHtml(t, idx, sets);
+    });
+    return out;
+  }
+
   function renderTopbar(s) {
     const sets = s.settings;
     const isTop = sets.tabsLayout === "top" || s.sidebarFolded;
@@ -999,10 +1033,14 @@
     const bar = document.getElementById("bookmarks-bar");
     const activeTab = s.tabs.find((t) => t.id === s.activeTabId);
     const isNewTab = !activeTab?.url;
-    const show = s.settings.showBookmarksBar && (!s.settings.bookmarksNewTabOnly || isNewTab);
+    const items = s.bookmarks?.children || [];
+    const show = Boolean(
+      s.settings.showBookmarksBar &&
+      items.length > 0 &&
+      (!s.settings.bookmarksNewTabOnly || isNewTab)
+    );
     bar.classList.toggle("hidden", !show);
     if (!show) return;
-    const items = s.bookmarks?.children || [];
     bar.innerHTML = items
       .slice(0, 20)
       .map((node) =>
@@ -1414,45 +1452,64 @@
       return;
     }
     splitEl.classList.remove("hidden");
+    // Preserve active inline URL/search editing inside split toolbars or blank search panes
+    if (document.activeElement && document.activeElement.closest?.("#split-chrome") && document.activeElement.tagName === "INPUT") {
+      return;
+    }
+
     const sizes = split.sizes.length === split.tabIds.length ? split.sizes : split.tabIds.map(() => 1 / split.tabIds.length);
     const stageW = document.getElementById("stage-slot").clientWidth;
-    const stageH = document.getElementById("stage-slot").clientHeight;
     const engLabel = ENGINE_LABELS[s.settings.searchEngine] || s.settings.searchEngine || "Google";
 
     let accX = 0;
     let html = "";
     split.tabIds.forEach((tid, idx) => {
       const w = Math.round(sizes[idx] * stageW);
+      const left = accX + (idx > 0 ? 4 : 0);
+      const pw = Math.max(80, w - (idx > 0 ? 4 : 0) - (idx < split.tabIds.length - 1 ? 4 : 0));
       const paneTab = s.tabs.find((t) => t.id === tid);
       const isFocused = (split.focusedTabId || activeTab.id) === tid;
-      if (isFocused) {
-        html += `<div class="split-focus-ring" style="left:${accX + 1}px;top:1px;width:${Math.max(40, w - 6)}px;height:${Math.max(40, stageH - 2)}px"></div>`;
-      }
-      if (paneTab && !paneTab.url) {
-        const left = accX + (idx > 0 ? 6 : 2);
-        const pw = Math.max(120, w - (idx > 0 ? 10 : 6));
-        const ph = Math.max(120, stageH - 8);
-        html += `
-          <div class="split-empty-pane" data-split-pane="${tid}" style="left:${left}px;top:4px;width:${pw}px;height:${ph}px">
-            <div class="split-pane-close-bar">
-              <button type="button" class="btn" style="height:26px;font-size:11px;padding:0 10px" data-split-close="${tid}">Close Split</button>
-            </div>
-            <div style="font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:var(--text-muted)">Split View &middot; Pane ${idx + 1}</div>
-            <div class="split-pane-search-card" data-split-search-box="${tid}">
-              <div class="split-pane-search-row">
-                <span class="addr-icon">${icon("search")}</span>
-                <input class="split-pane-input" data-split-input="${tid}" placeholder="Search ${esc(engLabel)}, enter URL, or >command…" autocomplete="off" />
-                <span class="omni-badge">${esc(engLabel)}</span>
-              </div>
-            </div>
-            <div class="split-pane-chips">
-              <button type="button" class="home-tile-pill" data-split-go="${tid}" data-url="https://www.google.com">Google</button>
-              <button type="button" class="home-tile-pill" data-split-go="${tid}" data-url="https://github.com">GitHub</button>
-              <button type="button" class="home-tile-pill" data-split-go="${tid}" data-url="https://www.youtube.com">YouTube</button>
-              <button type="button" class="home-tile-pill" data-split-go="${tid}" data-url="https://en.wikipedia.org">Wikipedia</button>
-            </div>
-          </div>`;
-      }
+      const rawUrl = paneTab?.url || "";
+      const shortDisplay = rawUrl
+        ? rawUrl.startsWith("search://")
+          ? rawUrl.replace("search://", "")
+          : (hostOf(rawUrl) || rawUrl).replace(/^www\./, "")
+        : "";
+      const isLoading = isLiveTabLoading(paneTab);
+
+      html += `<div class="split-pane-frame ${isFocused ? "focused" : ""}" style="left:${left}px;width:${pw}px">
+        <div class="split-pane-toolbar" data-pane-focus="${tid}">
+          <button type="button" class="split-pane-nav-btn" data-pane-nav="back" data-pane-tid="${tid}" title="Back">${icon("back")}</button>
+          <button type="button" class="split-pane-nav-btn" data-pane-nav="forward" data-pane-tid="${tid}" title="Forward">${icon("forward")}</button>
+          <button type="button" class="split-pane-nav-btn" data-pane-nav="${isLoading ? "stop" : "reload"}" data-pane-tid="${tid}" title="${isLoading ? "Stop" : "Reload"}">${icon(isLoading ? "close" : "reload")}</button>
+          <div class="split-pane-url-wrap">
+            ${rawUrl ? tabGlyphHtml(paneTab) : `<span class="addr-icon">${icon("search")}</span>`}
+            <input class="split-pane-url-input" data-pane-url="${tid}" data-full-url="${esc(rawUrl)}" data-short-url="${esc(shortDisplay)}" value="${esc(shortDisplay)}" placeholder="Search or enter URL…" autocomplete="off" />
+          </div>
+          <button type="button" class="split-pane-nav-btn" data-split-close="${tid}" title="Close Split Pane">${icon("close")}</button>
+        </div>
+        ${
+          !rawUrl
+            ? `<div class="split-empty-pane" data-split-pane="${tid}">
+                <div style="font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:var(--text-muted)">Split View &middot; Pane ${idx + 1}</div>
+                <div class="split-pane-search-card" data-split-search-box="${tid}">
+                  <div class="split-pane-search-row">
+                    <span class="addr-icon">${icon("search")}</span>
+                    <input class="split-pane-input" data-split-input="${tid}" placeholder="Search ${esc(engLabel)}, enter URL, or >command…" autocomplete="off" />
+                    <span class="omni-badge">${esc(engLabel)}</span>
+                  </div>
+                </div>
+                <div class="split-pane-chips">
+                  <button type="button" class="home-tile-pill" data-split-go="${tid}" data-url="https://www.google.com">Google</button>
+                  <button type="button" class="home-tile-pill" data-split-go="${tid}" data-url="https://github.com">GitHub</button>
+                  <button type="button" class="home-tile-pill" data-split-go="${tid}" data-url="https://www.youtube.com">YouTube</button>
+                  <button type="button" class="home-tile-pill" data-split-go="${tid}" data-url="https://en.wikipedia.org">Wikipedia</button>
+                </div>
+              </div>`
+            : ""
+        }
+      </div>`;
+
       accX += w;
       if (idx < split.tabIds.length - 1) {
         html += `<div class="split-gutter" data-gutter="${idx}" style="left:${accX - 4}px"></div>`;
@@ -1460,6 +1517,36 @@
     });
     splitEl.innerHTML = html;
 
+    splitEl.querySelectorAll("[data-pane-nav]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        post({ type: "pane_nav", tabId: btn.dataset.paneTid, action: btn.dataset.paneNav });
+      });
+    });
+    splitEl.querySelectorAll("[data-pane-url]").forEach((inp) => {
+      const tid = inp.dataset.paneUrl;
+      inp.addEventListener("focus", () => {
+        post({ type: "select_tab", tabId: tid });
+        if (inp.dataset.fullUrl) inp.value = inp.dataset.fullUrl;
+        inp.select();
+      });
+      inp.addEventListener("blur", () => {
+        if (!inp.value.trim() || inp.value === inp.dataset.fullUrl) {
+          inp.value = inp.dataset.shortUrl || "";
+        }
+      });
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && inp.value.trim()) {
+          e.preventDefault();
+          const val = inp.value.trim();
+          inp.blur();
+          post({ type: "navigate", input: val, targetTabId: tid, shift: e.shiftKey });
+        } else if (e.key === "Escape") {
+          inp.value = inp.dataset.shortUrl || "";
+          inp.blur();
+        }
+      });
+    });
     splitEl.querySelectorAll("[data-split-close]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -3764,6 +3851,7 @@
         const split = activeTab.splitId ? s.splits.find((sp) => sp.id === activeTab.splitId) : null;
         if (split && split.tabIds.length > 1) {
           const sizes = split.sizes.length === split.tabIds.length ? split.sizes : split.tabIds.map(() => 1 / split.tabIds.length);
+          const splitHdrPx = Math.round(36 * dpr);
           let curX = stagePx.x;
           split.tabIds.forEach((tid, i) => {
             const w = Math.round(sizes[i] * stagePx.width);
@@ -3771,9 +3859,9 @@
             if (isLiveWeb(pt)) {
               panes[tid] = {
                 x: curX + (i > 0 ? 4 : 0),
-                y: stagePx.y,
+                y: stagePx.y + splitHdrPx,
                 width: Math.max(80, w - (i > 0 ? 4 : 0) - (i < split.tabIds.length - 1 ? 4 : 0)),
-                height: stagePx.height,
+                height: Math.max(40, stagePx.height - splitHdrPx),
               };
             }
             curX += w;
@@ -3931,14 +4019,25 @@
     }
   }, { passive: true });
 
+  const syncStageAndSplits = () => {
+    const s = state.s;
+    if (s) {
+      const activeTab = s.tabs.find((t) => t.id === s.activeTabId);
+      if (activeTab?.splitId && (s.splits || []).some((sp) => sp.id === activeTab.splitId && sp.tabIds.length > 1)) {
+        renderSplitChrome(s, activeTab);
+      }
+    }
+    scheduleGeometrySync(true);
+  };
+
   if (typeof ResizeObserver !== "undefined") {
-    new ResizeObserver(() => scheduleGeometrySync(true)).observe(document.body);
+    new ResizeObserver(syncStageAndSplits).observe(document.body);
     const stageEl = document.getElementById("stage-slot");
     if (stageEl) {
-      new ResizeObserver(() => scheduleGeometrySync(true)).observe(stageEl);
+      new ResizeObserver(syncStageAndSplits).observe(stageEl);
     }
   }
-  window.addEventListener("resize", () => scheduleGeometrySync(true));
+  window.addEventListener("resize", syncStageAndSplits);
 
   post({ type: "ui_ready" });
 })();
