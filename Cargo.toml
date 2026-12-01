@@ -1,0 +1,43 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/brex_core",
+    "crates/brex_data",
+    "crates/brex_services",
+    "crates/brex_win",
+    "crates/brex_app",
+]
+
+[workspace.package]
+version = "1.0.29"
+edition = "2021"
+
+[workspace.dependencies]
+anyhow = "1"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+html-escape = "0.2"
+notify = "8"
+regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "charset", "http2", "json", "stream", "system-proxy"] }
+roxmltree = "0.21"
+rusqlite = { version = "0.34", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+aes-gcm = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "io-util", "macros", "fs"] }
+url = "2.5"
+uuid = { version = "1", features = ["v4", "serde"] }
+winreg = "0.55"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+rfd = "0.15"
+windows = "0.62"
+windows-core = "0.62"
+webview2-com = "0.39.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

@@ -1,0 +1,3503 @@
+(() => {
+  "use strict";
+
+  const post = (msg) => {
+    try {
+      window.chrome?.webview?.postMessage(JSON.stringify(msg));
+    } catch (_) {}
+  };
+
+  const params = new URLSearchParams(location.search);
+  const IS_LAUNCHER = params.get("mode") === "launcher";
+
+  const state = {
+    s: null,
+    modal: IS_LAUNCHER ? "omnibox" : null,
+    omniboxQuery: "",
+    omniboxResults: [],
+    omniboxIndex: 0,
+    omniboxNavigated: false,
+    omniboxReqId: 0,
+    switcherQuery: "",
+    switcherIndex: 0,
+    settingsCat: "general",
+    historyQuery: "",
+    downloadsFilter: "all",
+    editingTabId: null,
+    selectedImportBrowser: null,
+    selectedImportProfile: null,
+    findCount: 0,
+    findIndex: 0,
+    peekUrl: null,
+    consentOpen: false,
+    spacePickerId: null,
+    promptConfig: null,
+    contextMenuOpen: false,
+    linkRulesDraft: null,
+    menuAnchor: null,
+    downloadAnchor: false,
+    devCssDraft: null,
+    newRssModal: false,
+    lastModalClosedMs: 0,
+    renderedInternalKey: "",
+  };
+
+  const KIND_LABELS = {
+    openTab: "Open Tab",
+    pinnedTab: "Pinned",
+    siteSearch: "Site Search",
+    command: "Command",
+    bookmark: "Bookmark",
+    visited: "History",
+    suggested: "Suggestion",
+    search: "Web Search",
+  };
+
+  const ENGINE_LABELS = {
+    google: "Google",
+    duckDuckGo: "DuckDuckGo",
+    bing: "Bing",
+    ecosia: "Ecosia",
+    startpage: "Startpage",
+    kagi: "Kagi",
+    brave: "Brave",
+    qwant: "Qwant",
+    custom: "Custom",
+  };
+
+  const esc = (str) =>
+    String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
+  const hostOf = (url) => {
+    try {
+      if (!url || url.startsWith("search://")) return "";
+      return new URL(url).hostname;
+    } catch (_) {
+      return "";
+    }
+  };
+
+  const faviconUrl = (url) => {
+    const h = hostOf(url);
+    return h ? `https://brex.internal/favicon?host=${encodeURIComponent(h)}` : "";
+  };
+
+  // Crisp 1.65px geometric vector icons (Segoe Fluent style, ZERO emojis)
+  const SVG_PATHS = {
+    back: '<polyline points="15 18 9 12 15 6"/>',
+    forward: '<polyline points="9 18 15 12 9 6"/>',
+    reload: '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>',
+    fold: '<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/>',
+    plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+    close: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+    search: '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    globe: '<circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18"/>',
+    shield: '<path d="M12 3l8 3v6c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6l8-3z"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+    dusk: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 0 0 0-18z" fill="currentColor" stroke="none"/>',
+    private: '<circle cx="7" cy="15" r="3.5"/><circle cx="17" cy="15" r="3.5"/><path d="M10.5 15h3M3.5 14L5.5 7h3M20.5 14L18.5 7h-3"/>',
+    downloads: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+    ai: '<path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2z"/>',
+    split: '<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/>',
+    panel: '<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="15" y1="4" x2="15" y2="20"/>',
+    bookmark: '<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>',
+    folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    rss: '<path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1.5" fill="currentColor"/>',
+    volume: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>',
+    muted: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>',
+    palette: '<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6z"/>',
+    more: '<circle cx="5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/>',
+    min: '<line x1="5" y1="12" x2="19" y2="12"/>',
+    max: '<rect x="5" y="5" width="14" height="14" rx="1.5"/>',
+    restore: '<rect x="5" y="8" width="11" height="11" rx="1.5"/><path d="M8 8V6.5A1.5 1.5 0 0 1 9.5 5H17.5A1.5 1.5 0 0 1 19 6.5v8A1.5 1.5 0 0 1 17.5 16H16"/>',
+    moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/>',
+    warn: '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+    pin: '<path d="M12 17v5"/><path d="M9 3h6l-1 6 3 3v2H7v-2l3-3z"/>',
+    key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="M11 12l9-9"/><path d="M17 6l3 3"/>',
+    puzzle: '<path d="M19 10h-1V6a2 2 0 0 0-2-2h-4V3a2 2 0 1 0-4 0v1H4a2 2 0 0 0-2 2v4h1a2 2 0 1 1 0 4H2v4a2 2 0 0 0 2 2h4v-1a2 2 0 1 1 4 0v1h4a2 2 0 0 0 2-2v-4h1a2 2 0 1 0 0-4z"/>',
+    history: '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/>',
+    archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><line x1="10" y1="12" x2="14" y2="12"/>',
+    chevRight: '<polyline points="9 18 15 12 9 6"/>',
+    chevDown: '<polyline points="6 9 12 15 18 9"/>',
+    pip: '<rect x="2" y="4" width="20" height="15" rx="2"/><rect x="11" y="10" width="9" height="7" rx="1.5" fill="currentColor" opacity="0.25"/>',
+    reader: '<path d="M4 6h16M4 10h16M4 14h10M4 18h12"/>',
+    trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/>',
+    link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+    layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+    code: '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
+    keyboard: '<rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" y1="10" x2="6.01" y2="10"/><line x1="10" y1="10" x2="10.01" y2="10"/><line x1="14" y1="10" x2="14.01" y2="10"/><line x1="18" y1="10" x2="18.01" y2="10"/><line x1="7" y1="14" x2="17" y2="14"/>',
+    eye: '<path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/>',
+    check: '<polyline points="20 6 9 17 4 12"/>',
+    importIcon: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+  };
+
+  const LOGOMARK_SVG = `<svg viewBox="0 0 608 276" fill="currentColor" aria-hidden="true"><path d="M469.443 0C545.471 0.00013198 607.103 61.6325 607.104 137.66C607.104 213.688 545.471 275.321 469.443 275.321H137.66C61.6323 275.321 0 213.688 0 137.66C0.00016085 61.6325 61.6325 0.000140192 137.66 0H469.443ZM138.104 51.5977C127.234 51.5977 117.512 53.5115 108.938 57.3389C100.518 61.0132 93.8581 66.2188 88.959 72.9551C84.2132 79.5381 81.8398 87.3464 81.8398 96.3789C81.8399 105.258 83.6773 112.607 87.3516 118.425C91.0258 124.089 95.9251 128.682 102.049 132.203C108.173 135.571 114.833 138.327 122.028 140.471L151.652 149.197C158.389 151.188 163.9 154.249 168.187 158.383C172.473 162.516 174.617 168.028 174.617 174.917C174.617 182.572 171.402 188.849 164.972 193.748C158.695 198.494 150.122 200.867 139.252 200.867C132.21 200.867 125.702 199.413 119.731 196.504C113.914 193.442 109.091 189.308 105.264 184.103C101.436 178.744 99.2169 172.697 98.6045 165.961H97.6855L75.4102 171.013C76.3287 180.658 79.697 189.308 85.5146 196.963C91.3322 204.618 98.9103 210.665 108.249 215.104C117.741 219.544 128.076 221.765 139.252 221.765C151.193 221.765 161.68 219.774 170.713 215.794C179.746 211.813 186.711 206.225 191.61 199.029C196.662 191.834 199.188 183.414 199.188 173.769C199.188 164.124 197.352 156.239 193.678 150.115C190.003 143.838 185.104 138.863 178.98 135.188C172.857 131.514 166.044 128.605 158.542 126.462L128.229 117.735C121.799 115.898 116.516 113.219 112.383 109.698C108.402 106.177 106.412 101.354 106.412 95.2305C106.412 88.188 109.168 82.6758 114.68 78.6953C120.344 74.5619 128.152 72.4951 138.104 72.4951C147.901 72.4952 155.939 74.9448 162.216 79.8438C168.493 84.7428 172.397 91.1729 173.928 99.1338H174.847L196.663 93.8525C195.745 85.5853 192.605 78.3131 187.247 72.0361C181.889 65.6061 174.923 60.6306 166.35 57.1094C157.929 53.4351 148.514 51.5977 138.104 51.5977Z"/></svg>`;
+
+  // AtRest URL formatter (SearchOfficial/Sources/Search/AtRest.swift)
+  function formatAtRestHtml(url) {
+    try {
+      if (!url) return "";
+      if (url.startsWith("search://")) {
+        return `<span class="at-rest-domain">${esc(url.replace("search://", ""))}</span>`;
+      }
+      const u = new URL(url);
+      if (u.protocol === "file:") {
+        const name = decodeURIComponent(u.pathname.split("/").pop() || "File");
+        return `<span class="at-rest-domain">${esc(name)}</span>`;
+      }
+      let host = u.hostname.toLowerCase();
+      if (host.startsWith("www.") && host.split(".").length > 2) host = host.slice(4);
+      const parts = host.split(".");
+      let lead = "";
+      let domain = host;
+      if (parts.length > 2 && !/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+        const twoPart = ["co", "com", "org", "net", "edu", "gov"].includes(parts[parts.length - 2]) && parts[parts.length - 1].length === 2;
+        const keep = twoPart && parts.length > 3 ? 3 : 2;
+        if (parts.length > keep) {
+          lead = parts.slice(0, parts.length - keep).join(".") + ".";
+          domain = parts.slice(parts.length - keep).join(".");
+        }
+      }
+      const port = u.port ? `<span class="at-rest-lead">:${esc(u.port)}</span>` : "";
+      const isLocal = host === "localhost" || host.endsWith(".localhost") || host === "::1" || host.startsWith("127.");
+      const isHttp = u.protocol === "http:" && !isLocal;
+      return `${isHttp ? `<span class="at-rest-warn">Not secure — </span>` : ""}${lead ? `<span class="at-rest-lead">${esc(lead)}</span>` : ""}<span class="at-rest-domain">${esc(domain)}</span>${port}`;
+    } catch (_) {
+      return `<span class="at-rest-domain">${esc(url)}</span>`;
+    }
+  }
+
+  function icon(name, cls = "") {
+    const p = SVG_PATHS[name] || SVG_PATHS.globe;
+    return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+  }
+
+  function tabGlyphHtml(tab) {
+    const u = tab.url || "";
+    if (tab.internalPage && tab.internalPage !== "none") {
+      const map = {
+        settings: "settings",
+        history: "history",
+        downloads: "downloads",
+        bookmarks: "bookmark",
+        passwords: "key",
+        archive: "archive",
+        importing: "importIcon",
+        releaseNotes: "ai",
+      };
+      return `<span class="addr-icon">${icon(map[tab.internalPage] || "globe")}</span>`;
+    }
+    if (!u) return `<span class="addr-icon">${icon("search")}</span>`;
+    if (state.s?.settings?.tabGlyph === "letters") {
+      const h = (hostOf(u) || tab.title || "S").replace(/^www\./, "");
+      const ch = esc((h[0] || "S").toUpperCase());
+      return `<span style="width:17px;height:17px;border-radius:4px;background:var(--accent-bg);color:var(--accent);display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;flex-shrink:0">${ch}</span>`;
+    }
+    return renderFaviconImg(u, tab.title || "", 15);
+  }
+
+  function renderFaviconImg(url, fallbackTitle = "", size = 15) {
+    const f = faviconUrl(url);
+    const h = (hostOf(url) || fallbackTitle || "S").replace(/^www\./, "");
+    const ch = esc((h[0] || "S").toUpperCase());
+    const badge = `<span class="fav-fallback" style="width:${size}px;height:${size}px;border-radius:4px;background:var(--accent-bg);color:var(--accent);display:none;align-items:center;justify-content:center;font-size:${Math.max(9, size - 5)}px;font-weight:700;flex-shrink:0">${ch}</span>`;
+    if (!f) {
+      return badge.replace("display:none", "display:inline-flex");
+    }
+    return `<img class="tab-fav" style="width:${size}px;height:${size}px" src="${esc(f)}" alt="" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';"/>${badge}`;
+  }
+
+  function arcProgressBarHtml(completedBytes, totalBytes, dlState) {
+    const done = dlState === "completed";
+    const active = dlState === "downloading" || dlState === "resuming";
+    if (!done && !active) return "";
+    const pct = done
+      ? 100
+      : totalBytes > 0
+      ? Math.max(4, Math.min(100, Math.round((completedBytes / totalBytes) * 100)))
+      : 0;
+    const ind = active && (!totalBytes || totalBytes === 0) ? "indeterminate" : "";
+    const style = done ? "width:100%;background:var(--success)" : `width:${pct}%`;
+    return `<div class="arc-progress-track"><div class="arc-progress-fill ${ind}" style="${style}"></div></div>`;
+  }
+
+  // Listen to messages from Rust WebViewHost
+  window.chrome?.webview?.addEventListener("message", (ev) => {
+    const msg = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
+    if (!msg) return;
+    if (msg.type === "hover_link") {
+      if (state.s) {
+        const prevHad = Boolean(state.s.hoveredLink);
+        state.s.hoveredLink = msg.href || "";
+        const lb = document.getElementById("link-bubble");
+        const showL = Boolean(state.s.hoveredLink && state.s.settings?.showHoveredLinkBubble);
+        if (lb) {
+          lb.classList.toggle("hidden", !showL);
+          if (showL) lb.textContent = state.s.hoveredLink;
+        }
+        if (prevHad !== Boolean(msg.href)) scheduleGeometrySync();
+      }
+      return;
+    }
+    if (msg.type === "omnibox_results") {
+      if (msg.requestId === state.omniboxReqId) {
+        state.omniboxResults = msg.results || [];
+        state.omniboxIndex = 0;
+        const layer = document.getElementById("overlay-layer");
+        if (state.modal === "omnibox" && state.s && layer?.querySelector("#omni-card")) {
+          renderOmniboxList(state.s, layer);
+        } else {
+          renderOverlay();
+        }
+      }
+      return;
+    }
+    if (msg.type === "find_results") {
+      state.findCount = msg.count || 0;
+      state.findIndex = msg.activeIndex || 0;
+      renderFindBar();
+      return;
+    }
+    if (msg.type === "ui_action") {
+      if (msg.action === "open_omnibox") openOmnibox();
+      else if (msg.action === "open_switcher") openModal("switcher");
+      else if (msg.action === "close_modals") closeAllModals();
+      return;
+    }
+    // Full state snapshot sync
+    state.s = msg;
+    if (!IS_LAUNCHER && msg.consentQueue?.length && state.modal !== "consent") {
+      state.modal = "consent";
+    }
+    if (!IS_LAUNCHER && msg.peekUrl && state.modal !== "peek") {
+      state.modal = "peek";
+    }
+    if (!msg.peekUrl && state.modal === "peek") {
+      state.modal = null;
+    }
+    renderAll();
+  });
+
+  function renderAll() {
+    const s = state.s;
+    if (!s) return;
+
+    if (IS_LAUNCHER) {
+      document.getElementById("app-shell").classList.add("hidden");
+      renderOverlay();
+      return;
+    }
+
+    const sets = s.settings;
+    const isDark =
+      sets.look === "dark" ||
+      (sets.look === "system" && window.matchMedia?.("(prefers-color-scheme: dark)")?.matches !== false);
+    document.documentElement.dataset.look = isDark ? "dark" : "light";
+    document.documentElement.classList.toggle("reduce-motion", Boolean(sets.reduceAnimations));
+
+    // OKLab Wash & Glass
+    const wash = s.resolvedWash || { startHex: "#151b26", endHex: "#0d1118", opacity: 0.94 };
+    const rootStyle = document.documentElement.style;
+    const clearAmt = Math.max(0, Math.min(1, Number(sets.glassClear ?? 0.35)));
+    const effWashOp = sets.glassEnabled ? Math.max(0.22, Number(wash.opacity) * (1 - clearAmt * 0.62)) : 1.0;
+    rootStyle.setProperty("--wash-a", wash.startHex);
+    rootStyle.setProperty("--wash-b", wash.endHex);
+    rootStyle.setProperty("--wash-op", String(effWashOp));
+    document.documentElement.dataset.glassStyle = sets.glassEnabled ? (sets.glassStyle || "frosted") : "off";
+    rootStyle.setProperty("--sidebar-w", `${Math.max(176, Math.min(440, sets.sidebarWidth || 232))}px`);
+    rootStyle.setProperty("--sidepanel-w", `${Math.max(260, Math.min(520, sets.sidePanelWidth || 340))}px`);
+    document.getElementById("glass-grain").style.opacity = sets.glassEnabled ? String(sets.glassGrain ?? 0.06) : "0";
+
+    const shell = document.getElementById("app-shell");
+    const layoutClass = `layout-${sets.tabsLayout === "right" ? "right" : sets.tabsLayout === "top" ? "top" : sets.tabsLayout === "icons" ? "icons" : "left"}`;
+    shell.className = [
+      layoutClass,
+      sets.liquidGlassTab ? "liquid-glass-tabs" : "",
+      sets.highContrastTabText ? "high-contrast-tabs" : "",
+      sets.tabsGiveOnPress ? "tabs-give" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    const cardMode = sets.pageAsCard && (!s.isFullscreen || sets.keepCardInFullScreen);
+    document.querySelector(".workspace-col")?.classList.toggle("edge-to-edge", !cardMode);
+
+    const sidebar = document.getElementById("sidebar");
+    const folded = s.sidebarFolded && !s.sidebarRevealed;
+    sidebar.classList.toggle("folded", folded);
+    sidebar.classList.toggle("slide-column", Boolean(sets.slideColumn));
+    document.getElementById("edge-reveal-zone").classList.toggle("hidden", !folded);
+
+    renderSidebar(s);
+    renderTopbar(s);
+    renderBookmarksBar(s);
+    renderStageContent(s);
+    renderSidePanel(s);
+    renderFindBar();
+    renderToastAndBubble(s);
+    renderOverlay();
+
+    if (!sets.welcomed && !state.modal) {
+      state.modal = "welcome";
+      renderOverlay();
+    }
+
+    scheduleGeometrySync();
+  }
+
+  function renderSidebar(s) {
+    const sets = s.settings;
+    const activeTab = s.tabs.find((t) => t.id === s.activeTabId);
+
+    const sbLoad = document.getElementById("sidebar-loading-track");
+    if (sbLoad) {
+      sbLoad.classList.toggle("hidden", !activeTab?.isLoading);
+    }
+
+    // Top Profile / Space Switcher Pill + Link Rules + Menu
+    const spBar = document.getElementById("sidebar-space-bar");
+    if (spBar) {
+      const curSp = (s.spaces || []).find((x) => x.id === s.activeSpaceId) || s.spaces?.[0];
+      spBar.innerHTML = `
+        <button type="button" class="sb-space-pill no-drag" id="sb-space-btn" title="Switch or Customize Profile/Space">
+          <span class="space-dot" style="background:${esc(curSp?.colourHex || "#3B82F6")};width:10px;height:10px;border-width:1px"></span>
+          <span class="sb-space-name">${esc(curSp?.name || "Personal")}</span>
+          <span class="sb-space-chev">${icon("chevDown")}</span>
+        </button>
+        <div class="sb-space-actions no-drag">
+          <button type="button" class="sb-space-rules-btn" id="sb-link-rules-btn" title="Link Rules (Air Traffic Control)">${icon("link")}</button>
+          <button type="button" class="sb-space-rules-btn" id="btn-main-menu" title="Menu">${icon("more")}</button>
+        </div>
+      `;
+      spBar.querySelector("#sb-space-btn").onclick = () => {
+        state.spacePickerId = s.activeSpaceId;
+        openModal("spacepicker");
+      };
+      spBar.querySelector("#sb-link-rules-btn").onclick = () => openModal("linkrules");
+      spBar.querySelector("#btn-main-menu").onclick = (e) => {
+        e.stopPropagation();
+        openModal("mainmenu");
+      };
+    }
+
+    // Pinned Favorite Tiles Grid + Wide Pinned Rows
+    const spaceTabs = s.tabs.filter((t) => t.spaceId === s.activeSpaceId);
+    const pins = spaceTabs.filter((t) => t.isPinned && !t.pinFolderId);
+    const favSquares = sets.pinsAsRows ? [] : pins.filter((t) => !t.isPinRow);
+    const pinRows = sets.pinsAsRows ? pins : pins.filter((t) => t.isPinRow);
+    const pinsEl = document.getElementById("pins-section");
+    let pinsHtml = "";
+    if (favSquares.length > 0) {
+      pinsHtml += `<div class="pin-grid">${favSquares
+        .map(
+          (t) => `
+        <button class="pin-square ${t.id === s.activeTabId ? "active" : ""}" data-tab="${t.id}" title="${esc(t.customName || t.title || t.url)}">
+          ${tabGlyphHtml(t)}
+          ${sets.showPinUnreadCounts && t.unreadCount > 0 ? `<span class="pin-unread-dot"></span>` : ""}
+        </button>`
+        )
+        .join("")}</div>`;
+    }
+    if (pinRows.length > 0) {
+      pinsHtml += `<div class="pin-row-list">${pinRows
+        .map(
+          (t) => `
+        <button class="pin-row-card ${t.id === s.activeTabId ? "active" : ""}" data-tab="${t.id}" title="${esc(t.customName || t.title || t.url)}">
+          ${tabGlyphHtml(t)}
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left">${esc(t.customName || t.title || "Pinned Tab")}</span>
+          ${sets.showPinUnreadCounts && t.unreadCount > 0 ? `<span class="pin-unread-dot" style="position:static"></span>` : ""}
+        </button>`
+        )
+        .join("")}</div>`;
+    }
+    pinsEl.innerHTML = pinsHtml;
+
+    // Pin Folders & Live RSS Feeds
+    const pfEl = document.getElementById("pin-folders-section");
+    const folders = (s.pinFolders || []).filter((f) => f.spaceId === s.activeSpaceId);
+    pfEl.innerHTML = folders
+      .map((f) => {
+        const children = spaceTabs.filter((t) => t.pinFolderId === f.id);
+        const feedItems = f.items || [];
+        return `
+        <div class="pin-folder-block">
+          <div class="folder-hdr" data-folder="${f.id}">
+            <span class="addr-icon">${icon(f.feedUrl ? "rss" : f.collapsed ? "chevRight" : "chevDown")}</span>
+            <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name)}</span>
+            ${f.feedUrl ? `<span class="folder-badge">${feedItems.length}</span>` : ""}
+          </div>
+          ${
+            f.collapsed
+              ? ""
+              : `<div style="padding-left:10px">
+              ${children.map((t, i) => renderTabRowHtml(t, i, sets)).join("")}
+              ${feedItems
+                .slice(0, 12)
+                .map(
+                  (it) => `<div class="tab-row" data-open-url="${esc(it.link)}" title="${esc(it.title)}">
+                    <span class="addr-icon">${icon("link")}</span>
+                    <span class="tab-title">${esc(it.title)}</span>
+                  </div>`
+                )
+                .join("")}
+            </div>`
+          }
+        </div>`;
+      })
+      .join("");
+
+    // Recursive Nestable Tab Groups & Ungrouped Tabs
+    const normalTabs = spaceTabs.filter((t) => !t.isPinned);
+    const spaceGroups = (s.tabGroups || []).filter(
+      (g) => !g.spaceId || g.spaceId === s.activeSpaceId || normalTabs.some((t) => t.groupId === g.id)
+    );
+    const hasContentMap = new Map();
+    const checkGroupVisible = (gid, depth = 0) => {
+      if (depth > 16) return false;
+      if (hasContentMap.has(gid)) return hasContentMap.get(gid);
+      const ok =
+        normalTabs.some((t) => t.groupId === gid) ||
+        spaceGroups.some((cg) => cg.parentId === gid && checkGroupVisible(cg.id, depth + 1));
+      hasContentMap.set(gid, ok);
+      return ok;
+    };
+    const renderGroupTree = (grp, depth = 0) => {
+      if (depth > 12) return "";
+      const gtabs = normalTabs.filter((t) => t.groupId === grp.id);
+      const childGrps = spaceGroups.filter((cg) => cg.parentId === grp.id && checkGroupVisible(cg.id, depth + 1));
+      return `
+      <div class="tab-group-card" draggable="true" data-group-card="${grp.id}" style="--grp-color:${esc(grp.colourHex || "#6366F1")}">
+        <div class="group-hdr" data-group="${grp.id}">
+          <span style="width:8px;height:8px;border-radius:50%;background:${esc(grp.colourHex || "#6366F1")};flex-shrink:0"></span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(grp.name)}</span>
+          <span class="addr-icon">${icon(grp.collapsed ? "chevRight" : "chevDown")}</span>
+        </div>
+        ${
+          grp.collapsed
+            ? ""
+            : `<div class="group-children">
+                ${childGrps.map((cg) => renderGroupTree(cg, depth + 1)).join("")}
+                ${gtabs.map((t, i) => renderTabRowHtml(t, i, sets)).join("")}
+              </div>`
+        }
+      </div>`;
+    };
+
+    const groupsEl = document.getElementById("groups-section");
+    const rootGroups = spaceGroups.filter(
+      (g) => (!g.parentId || !spaceGroups.some((p) => p.id === g.parentId)) && checkGroupVisible(g.id)
+    );
+    groupsEl.innerHTML = rootGroups.map((g) => renderGroupTree(g, 0)).join("");
+
+    const ungrouped = normalTabs.filter((t) => !t.groupId);
+    const tabsEl = document.getElementById("tabs-section");
+    tabsEl.innerHTML =
+      (pins.length > 0 || folders.length > 0 || rootGroups.length > 0 ? `<div class="section-divider"></div>` : "") +
+      ungrouped.map((t, i) => renderTabRowHtml(t, i, sets)).join("");
+
+    const newBtn = document.getElementById("btn-new-tab");
+    newBtn.innerHTML = `<span class="addr-icon">${icon("plus")}</span><span>New Tab</span>`;
+    newBtn.onclick = () => post({ type: "new_tab" });
+
+    const orgBtn = document.getElementById("btn-organize-tabs");
+    if (orgBtn) {
+      orgBtn.innerHTML = icon("ai");
+      orgBtn.onclick = () => post({ type: "auto_organize_tabs" });
+    }
+
+    // Smart Link Rule Suggestion toast (when moving tabs between Profiles/Spaces)
+    const suggBar = document.getElementById("rule-suggestion-bar");
+    if (suggBar) {
+      const sugg = s.suggestedLinkRule;
+      suggBar.classList.toggle("hidden", !sugg);
+      if (sugg) {
+        suggBar.innerHTML = `
+          <div>Always open <strong>${esc(sugg.site)}</strong> in <span style="color:${esc(sugg.colourHex || "var(--accent)")}">${esc(sugg.spaceName)}</span>?</div>
+          <div class="row gap-6">
+            <button class="btn btn-primary" style="height:24px;padding:0 9px;font-size:11px" id="sugg-accept">Create Rule</button>
+            <button class="btn" style="height:24px;padding:0 9px;font-size:11px" id="sugg-dismiss">Dismiss</button>
+          </div>`;
+        suggBar.querySelector("#sugg-accept").onclick = () => post({ type: "accept_rule_suggestion" });
+        suggBar.querySelector("#sugg-dismiss").onclick = () => post({ type: "dismiss_rule_suggestion" });
+      } else {
+        suggBar.innerHTML = "";
+      }
+    }
+
+    const sbScroll = document.getElementById("sidebar-scroll");
+    if (sbScroll && !sbScroll.dataset.dblBound) {
+      sbScroll.dataset.dblBound = "1";
+      sbScroll.addEventListener("dblclick", (e) => {
+        if (!e.target.closest("[data-tab], [data-folder], [data-group], [data-open-url], button")) {
+          post({ type: "new_tab" });
+        }
+      });
+    }
+
+    // Wire tab & folder interactions inside sidebar
+    document.querySelectorAll("#sidebar-scroll [data-tab]").forEach((el) => {
+      const id = el.dataset.tab;
+      el.addEventListener("click", (e) => {
+        if (e.target.closest("[data-close-tab]")) {
+          e.stopPropagation();
+          post({ type: "close_tab", tabId: id });
+          return;
+        }
+        post({ type: "select_tab", tabId: id });
+      });
+      el.addEventListener("dblclick", () => {
+        if (sets.doubleClickToRename) {
+          const cur = s.tabs.find((x) => x.id === id);
+          openPromptModal({
+            title: "Rename Tab",
+            submitLabel: "Save",
+            fields: [{ id: "name", label: "Tab Title", value: cur?.customName || cur?.title || "", placeholder: "Custom tab name…" }],
+            onSubmit: ({ name }) => post({ type: "rename_tab", tabId: id, name }),
+          });
+        }
+      });
+      el.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        showTabContextMenu(e.clientX, e.clientY, id);
+      });
+    });
+
+    document.querySelectorAll("[data-folder]").forEach((el) =>
+      el.addEventListener("click", () => post({ type: "toggle_pin_folder", folderId: el.dataset.folder }))
+    );
+    document.querySelectorAll("[data-group]").forEach((el) =>
+      el.addEventListener("click", () => post({ type: "toggle_group", groupId: el.dataset.group }))
+    );
+
+    // Drag & Drop: nest Tab Groups inside Tab Groups, move Tabs into Groups or Spaces
+    document.querySelectorAll("[data-group-card]").forEach((card) => {
+      const gid = card.dataset.groupCard;
+      card.addEventListener("dragstart", (e) => {
+        if (e.target.closest("[data-tab]")) return;
+        e.stopPropagation();
+        e.dataTransfer?.setData("text/plain", JSON.stringify({ kind: "group", id: gid }));
+      });
+      card.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        card.classList.add("drag-over");
+      });
+      card.addEventListener("dragleave", () => card.classList.remove("drag-over"));
+      card.addEventListener("drop", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        card.classList.remove("drag-over");
+        try {
+          const payload = JSON.parse(e.dataTransfer?.getData("text/plain") || "{}");
+          if (payload.kind === "tab" && payload.id) {
+            post({ type: "move_tab_to_group", tabId: payload.id, groupId: gid });
+          } else if (payload.kind === "group" && payload.id && payload.id !== gid) {
+            post({ type: "nest_group", groupId: payload.id, parentId: gid });
+          }
+        } catch (_) {}
+      });
+    });
+    if (tabsEl && !tabsEl.dataset.dropBound) {
+      tabsEl.dataset.dropBound = "1";
+      tabsEl.addEventListener("dragover", (e) => e.preventDefault());
+      tabsEl.addEventListener("drop", (e) => {
+        e.preventDefault();
+        try {
+          const payload = JSON.parse(e.dataTransfer?.getData("text/plain") || "{}");
+          if (payload.kind === "tab" && payload.id) post({ type: "move_tab_to_group", tabId: payload.id, groupId: null });
+          else if (payload.kind === "group" && payload.id) post({ type: "nest_group", groupId: payload.id, parentId: null });
+        } catch (_) {}
+      });
+    }
+    document.querySelectorAll("#sidebar-scroll [data-tab]").forEach((el) => {
+      el.setAttribute("draggable", "true");
+      el.addEventListener("dragstart", (e) => {
+        e.stopPropagation();
+        e.dataTransfer?.setData("text/plain", JSON.stringify({ kind: "tab", id: el.dataset.tab }));
+      });
+    });
+    document.querySelectorAll("[data-open-url]").forEach((el) =>
+      el.addEventListener("click", () => post({ type: "navigate", input: el.dataset.openUrl, newTab: true }))
+    );
+
+    // Space Dots + Crisp SVG Footer Tools
+    const dotsEl = document.getElementById("space-dots");
+    dotsEl.innerHTML =
+      s.spaces
+        .map(
+          (sp) =>
+            `<button class="space-dot ${sp.id === s.activeSpaceId ? "active" : ""}" style="background:${esc(sp.colourHex)}" data-space="${sp.id}" title="${esc(sp.name)}"></button>`
+        )
+        .join("") +
+      `<button class="icon-btn" id="btn-add-space" style="width:22px;height:22px" title="Space Options / New Space">${icon("plus")}</button>`;
+
+    dotsEl.querySelectorAll("[data-space]").forEach((d) => {
+      d.addEventListener("click", () => post({ type: "select_space", spaceId: d.dataset.space }));
+      d.addEventListener("dragover", (e) => e.preventDefault());
+      d.addEventListener("drop", (e) => {
+        e.preventDefault();
+        try {
+          const payload = JSON.parse(e.dataTransfer?.getData("text/plain") || "{}");
+          if (payload.kind === "tab" && payload.id) {
+            post({ type: "move_tab_to_space", tabId: payload.id, spaceId: d.dataset.space });
+          }
+        } catch (_) {}
+      });
+      d.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        state.spacePickerId = d.dataset.space;
+        openModal("spacepicker");
+      });
+    });
+    dotsEl.querySelector("#btn-add-space").addEventListener("click", () => {
+      state.spacePickerId = s.activeSpaceId;
+      openModal("spacepicker");
+    });
+
+    const footerEl = document.getElementById("footer-tools");
+    const activeDl = (s.downloads || []).some((d) => d.state === "downloading");
+    footerEl.innerHTML = `
+      ${
+        sets.alwaysShowDownloadsButton || (s.downloads || []).length > 0
+          ? `<button class="icon-btn ${activeDl ? "active" : ""}" id="btn-dl-pop" title="Downloads">${icon("downloads")}</button>`
+          : ""
+      }
+      <button class="icon-btn" id="btn-priv-tab" title="New Private Tab (Ctrl+Shift+N)">${icon("private")}</button>
+      <button class="icon-btn ${sets.darkenLightPages && !s.duskPaused ? "active" : ""}" id="btn-dusk-tog" title="Toggle Dusk Darkening (Ctrl+Shift+D)">${icon("dusk")}</button>
+      ${
+        sets.aiEnabled
+          ? `<button class="icon-btn ${sets.showSidePanel ? "active" : ""}" id="btn-ai-tog" title="AI Assistant & Side Panel (Ctrl+Alt+S)">${icon("ai")}</button>`
+          : ""
+      }
+      <button class="icon-btn" id="btn-settings" title="Settings (Ctrl+,)">${icon("settings")}</button>
+    `;
+    footerEl.querySelector("#btn-dl-pop")?.addEventListener("click", () => {
+      if (sets.downloadsOpening === "tab") post({ type: "navigate", input: "search://downloads", newTab: true });
+      else openModal("downloads");
+    });
+    footerEl.querySelector("#btn-priv-tab").addEventListener("click", () => post({ type: "new_tab", private: true }));
+    footerEl.querySelector("#btn-dusk-tog").addEventListener("click", () => {
+      post({ type: "update_settings", patch: { darkenLightPages: !sets.darkenLightPages } });
+    });
+    footerEl.querySelector("#btn-ai-tog")?.addEventListener("click", () => {
+      post({ type: "trigger_command", commandId: "view.sitePanel" });
+    });
+    footerEl.querySelector("#btn-settings").addEventListener("click", () => {
+      post({ type: "trigger_command", commandId: "app.settings" });
+    });
+  }
+
+  function liveWorkBadge(url) {
+    if (!url || url.startsWith("search://")) return "";
+    const low = url.toLowerCase();
+    if (low.includes("github.com") && low.includes("/pull")) return "PR";
+    if (low.includes("github.com") && low.includes("/issues")) return "Issue";
+    if (low.includes("notion.so") || low.includes("notion.site")) return "Notion";
+    if (low.includes("figma.com")) return "Figma";
+    if (low.includes("docs.google.com")) return "Doc";
+    if (low.includes("linear.app")) return "Linear";
+    return "";
+  }
+
+  function renderTabRowHtml(t, idx, sets) {
+    const cls = [
+      "tab-row",
+      t.id === state.s.activeTabId ? "active" : "",
+      sets.roomyTabs ? "roomy" : "",
+      t.isSleeping && sets.dimSleepingTabs ? "sleeping" : "",
+      t.isPrivate ? "private" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const title = t.customName || t.title || t.url || "New Tab";
+    const workTag = liveWorkBadge(t.url);
+    const pct =
+      sets.showReadingProgress && t.id === state.s.activeTabId && (t.readProgress || 0) > 0.01
+        ? Math.round(Math.min(1, Math.max(0, t.readProgress)) * 100)
+        : 0;
+    return `
+      <div class="${cls}" data-tab="${t.id}" title="${esc(t.url || title)}">
+        ${pct > 0 ? `<span class="tab-read-progress" style="width:${pct}%"></span>` : ""}
+        ${tabGlyphHtml(t)}
+        <span class="tab-title">${esc(title)}</span>
+        ${workTag ? `<span class="live-work-badge">${workTag}</span>` : ""}
+        ${t.isLoading ? `<span class="tab-load-dot" title="Loading…"></span>` : ""}
+        ${t.isSleeping ? `<span class="addr-icon" title="Sleeping (RAM saved)">${icon("moon")}</span>` : ""}
+        ${t.isPlayingAudio ? `<span class="addr-icon">${icon(t.isMuted ? "muted" : "volume")}</span>` : ""}
+        ${sets.showTabShortcutNumbers && idx < 8 ? `<span class="tab-shortcut-num">${idx + 1}</span>` : ""}
+        <button class="tab-close" data-close-tab="${t.id}" title="Close Tab">${icon("close")}</button>
+      </div>`;
+  }
+
+  function renderTopbar(s) {
+    const sets = s.settings;
+    const isTop = sets.tabsLayout === "top" || s.sidebarFolded;
+    const tbLeft = document.getElementById("topbar-left");
+    const tbCenter = document.getElementById("topbar-center");
+    const tbRight = document.getElementById("topbar-right");
+    const activeTab = s.tabs.find((t) => t.id === s.activeTabId);
+
+    if (isTop) {
+      tbLeft.innerHTML = `
+        <button class="icon-btn" id="top-fold" title="Show/Hide Sidebar">${icon("fold")}</button>
+        <button class="icon-btn" id="top-back" title="Back">${icon("back")}</button>
+        <button class="icon-btn" id="top-fwd" title="Forward">${icon("forward")}</button>
+        <button class="icon-btn" id="top-rel" title="Reload">${icon("reload")}</button>
+      `;
+      tbLeft.querySelector("#top-fold").onclick = () => post({ type: "toggle_sidebar_fold" });
+      tbLeft.querySelector("#top-back").onclick = () => post({ type: "trigger_command", commandId: "view.back" });
+      tbLeft.querySelector("#top-fwd").onclick = () => post({ type: "trigger_command", commandId: "view.forward" });
+      tbLeft.querySelector("#top-rel").onclick = () => post({ type: "trigger_command", commandId: "view.reload" });
+
+      if (sets.tabsLayout === "top") {
+        const spaceTabs = s.tabs.filter((t) => t.spaceId === s.activeSpaceId);
+        tbCenter.innerHTML = `
+          <div class="topbar-tabs-strip">
+            ${spaceTabs
+              .map(
+                (t) => `<button class="top-tab-chip ${t.id === s.activeTabId ? "active" : ""}" data-top-tab="${t.id}">
+                ${tabGlyphHtml(t)}
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.customName || t.title || "New Tab")}</span>
+              </button>`
+              )
+              .join("")}
+            <button class="icon-btn" id="top-new-tab" title="New Tab">${icon("plus")}</button>
+          </div>
+          <button class="address-pill" style="width:240px;margin:0" id="top-addr">
+            <span class="addr-icon">${icon("search")}</span>
+            <span class="addr-text">${esc(hostOf(activeTab?.url) || activeTab?.url || "Search…")}</span>
+          </button>`;
+        tbCenter.querySelectorAll("[data-top-tab]").forEach((b) =>
+          b.addEventListener("click", () => post({ type: "select_tab", tabId: b.dataset.topTab }))
+        );
+        tbCenter.querySelector("#top-new-tab").onclick = () => post({ type: "new_tab" });
+        tbCenter.querySelector("#top-addr").onclick = () => openOmnibox(activeTab?.url || "");
+      } else {
+        tbCenter.innerHTML = `<button class="address-pill" style="max-width:420px;margin:0" id="top-addr">
+          <span class="addr-icon">${icon(activeTab?.url?.startsWith("https") ? "lock" : "search")}</span>
+          <span class="addr-text">${esc(activeTab?.url || "Search or enter website…")}</span>
+        </button>`;
+        tbCenter.querySelector("#top-addr").onclick = () => openOmnibox(activeTab?.url || "");
+      }
+    } else {
+      tbLeft.innerHTML = `
+        <button class="icon-btn" id="bar-fold" title="Fold Sidebar (Ctrl+S)">${icon("fold")}</button>
+        <button class="icon-btn" id="bar-back" title="Back (Alt+Left)">${icon("back")}</button>
+        <button class="icon-btn" id="bar-fwd" title="Forward (Alt+Right)">${icon("forward")}</button>
+        <button class="icon-btn" id="bar-rel" title="Reload (Ctrl+R)">${icon("reload")}</button>
+      `;
+      tbLeft.querySelector("#bar-fold").onclick = () => post({ type: "toggle_sidebar_fold" });
+      tbLeft.querySelector("#bar-back").onclick = () => post({ type: "trigger_command", commandId: "view.back" });
+      tbLeft.querySelector("#bar-fwd").onclick = () => post({ type: "trigger_command", commandId: "view.forward" });
+      tbLeft.querySelector("#bar-rel").onclick = () => post({ type: "trigger_command", commandId: "view.reload" });
+
+      const addrDisplay = activeTab?.url ? formatAtRestHtml(activeTab.url) : "Search or enter website…";
+      tbCenter.innerHTML = `
+        <div class="page-toolbar-pill" id="top-addr" title="Open Location (Ctrl+L)">
+          <span class="addr-icon">${icon(activeTab?.url?.startsWith("https") ? "lock" : "search")}</span>
+          <span class="addr-text">${addrDisplay}</span>
+          ${activeTab?.url ? `<button type="button" class="icon-btn" style="width:20px;height:20px" id="top-shield" title="Shield & Site Controls">${icon("shield")}</button>` : ""}
+          <button type="button" class="icon-btn" style="width:20px;height:20px" id="top-split" title="Split View (Ctrl+Alt+N)">${icon("split")}</button>
+        </div>`;
+      tbCenter.querySelector("#top-addr").onclick = (e) => {
+        if (e.target.closest("#top-shield")) {
+          e.stopPropagation();
+          openModal("sitecard");
+          return;
+        }
+        if (e.target.closest("#top-split")) {
+          e.stopPropagation();
+          post({ type: "create_split" });
+          return;
+        }
+        openOmnibox(activeTab?.url || "");
+      };
+    }
+
+    const nextMeeting = (s.meetings || [])
+      .filter((m) => m.spaceId === s.activeSpaceId)
+      .map((m) => ({ ...m, minsLeft: Math.round((new Date(m.startUtc).getTime() - Date.now()) / 60000) }))
+      .filter((m) => m.minsLeft >= -15 && m.minsLeft <= 120)
+      .sort((a, b) => a.minsLeft - b.minsLeft)[0];
+
+    tbRight.innerHTML = `
+      ${nextMeeting ? `<button class="meeting-countdown-pill" id="btn-next-meeting" title="Open ${esc(nextMeeting.title)} Split">${icon("history")}<span>${esc(nextMeeting.title)} · ${nextMeeting.minsLeft <= 0 ? "Now" : `${nextMeeting.minsLeft}m`}</span></button>` : ""}
+      <button class="icon-btn" id="btn-hub-quick" title="Meetings & Split Layouts">${icon("split")}</button>
+      <button class="icon-btn" id="btn-decks-quick" title="Presentation Decks">${icon("reader")}</button>
+      <button class="icon-btn ${sets.showSidePanel ? "active" : ""}" id="btn-ai-quick" title="AI Assistant (Ctrl+Alt+S)">${icon("ai")}</button>
+      ${!sets.hideExtensionsButton && s.extensions?.length ? `<button class="icon-btn" id="btn-ext-quick" title="Extensions">${icon("puzzle")}</button>` : ""}
+      ${!sets.hideBookmarksButton ? `<button class="icon-btn" id="btn-bm-quick" title="Bookmark Page">${icon("bookmark")}</button>` : ""}
+      <button class="icon-btn" id="btn-switcher-quick" title="Switch Tabs (Ctrl+K)">${icon("layers")}</button>
+      <div class="window-btns">
+        <button class="win-btn" id="win-min" title="Minimize">${icon("min")}</button>
+        <button class="win-btn" id="win-max" title="${s.isMaximized ? "Restore" : "Maximize"}">${icon(s.isMaximized ? "restore" : "max")}</button>
+        <button class="win-btn close" id="win-close" title="Close">${icon("close")}</button>
+      </div>
+    `;
+    tbRight.querySelector("#btn-next-meeting")?.addEventListener("click", () => {
+      post({ type: "open_meeting_split", meetingId: nextMeeting.id });
+    });
+    tbRight.querySelector("#btn-hub-quick").addEventListener("click", () => openModal("workspacehub"));
+    tbRight.querySelector("#btn-decks-quick").addEventListener("click", () => openModal("decks"));
+    tbRight.querySelector("#btn-ai-quick").addEventListener("click", () => {
+      post({ type: sets.showSidePanel ? "close_side_panel" : "open_side_panel", url: "ai://assistant" });
+    });
+    tbRight.querySelector("#btn-ext-quick")?.addEventListener("click", () => {
+      post({ type: "navigate", input: "search://settings", newTab: true });
+      state.settingsCat = "extensions";
+    });
+    tbRight.querySelector("#btn-bm-quick")?.addEventListener("click", () => post({ type: "bookmark_toggle" }));
+    tbRight.querySelector("#btn-switcher-quick").addEventListener("click", () => openModal("switcher"));
+    tbRight.querySelector("#win-min").onclick = () => post({ type: "window_cmd", action: "minimize" });
+    tbRight.querySelector("#win-max").onclick = () => post({ type: "window_cmd", action: "maximize" });
+    tbRight.querySelector("#win-close").onclick = () => post({ type: "window_cmd", action: "close" });
+  }
+
+  function renderBookmarksBar(s) {
+    const bar = document.getElementById("bookmarks-bar");
+    const activeTab = s.tabs.find((t) => t.id === s.activeTabId);
+    const isNewTab = !activeTab?.url;
+    const show = s.settings.showBookmarksBar && (!s.settings.bookmarksNewTabOnly || isNewTab);
+    bar.classList.toggle("hidden", !show);
+    if (!show) return;
+    const items = s.bookmarks?.children || [];
+    bar.innerHTML = items
+      .slice(0, 20)
+      .map((node) =>
+        node.url
+          ? `<button class="bm-pill" data-bm-url="${esc(node.url)}">
+               ${renderFaviconImg(node.url, node.title, 13)}
+               ${s.settings.bookmarksIconsOnly ? "" : `<span>${esc(node.title)}</span>`}
+             </button>`
+          : `<button class="bm-pill" data-bm-folder="${node.id}">
+               <span class="addr-icon">${icon("folder")}</span>
+               <span>${esc(node.title)}</span>
+             </button>`
+      )
+      .join("");
+    bar.querySelectorAll("[data-bm-url]").forEach((b) =>
+      b.addEventListener("click", () => post({ type: "navigate", input: b.dataset.bmUrl }))
+    );
+  }
+
+  function renderStageContent(s) {
+    const stage = document.getElementById("stage-slot");
+    const cardMode = s.settings.pageAsCard && (!s.isFullscreen || s.settings.keepCardInFullScreen);
+    stage.classList.toggle("flat-card", !cardMode);
+
+    const activeTab = s.tabs.find((t) => t.id === s.activeTabId);
+    const homeEl = document.getElementById("home-view");
+    const intEl = document.getElementById("internal-view");
+    const splitEl = document.getElementById("split-chrome");
+
+    const url = activeTab?.url || "";
+    const internal = activeTab?.internalPage || "none";
+    const loadTrack = document.getElementById("stage-loading-track");
+    const errEl = document.getElementById("stage-error-card");
+    if (loadTrack) {
+      loadTrack.classList.toggle("hidden", !activeTab?.isLoading);
+    }
+
+    if (!url) {
+      intEl.classList.add("hidden");
+      splitEl.classList.add("hidden");
+      errEl?.classList.add("hidden");
+      homeEl.classList.remove("hidden");
+      renderHomeView(s);
+    } else if (internal !== "none" || url.startsWith("search://")) {
+      homeEl.classList.add("hidden");
+      splitEl.classList.add("hidden");
+      errEl?.classList.add("hidden");
+      intEl.classList.remove("hidden");
+      renderInternalPage(s, url);
+    } else {
+      homeEl.classList.add("hidden");
+      intEl.classList.add("hidden");
+      renderSplitChrome(s, activeTab);
+      if (errEl) {
+        if (activeTab?.loadError) {
+          errEl.classList.remove("hidden");
+          errEl.innerHTML = `<div class="error-card-inner">
+            <div class="welcome-squircle" style="width:64px;height:64px;border-radius:16px;font-size:24px">${icon("globe")}</div>
+            <h3 style="font:600 19px/1.2 var(--font-ui)">We couldn't open that page</h3>
+            <p style="font-size:13px;color:var(--text-secondary);line-height:1.5">${esc(activeTab.loadError)}</p>
+            <div class="row gap-8" style="margin-top:6px">
+              <button class="btn" id="err-dismiss">Dismiss</button>
+              <button class="btn" id="err-search">Search Google</button>
+              <button class="btn btn-primary" id="err-retry">Try Again</button>
+            </div>
+          </div>`;
+          errEl.querySelector("#err-dismiss").onclick = () => post({ type: "dismiss_tab_error", tabId: activeTab.id });
+          errEl.querySelector("#err-search").onclick = () => {
+            post({ type: "dismiss_tab_error", tabId: activeTab.id });
+            post({ type: "navigate", input: hostOf(url) || url });
+          };
+          errEl.querySelector("#err-retry").onclick = () => post({ type: "trigger_command", commandId: "view.reload" });
+        } else {
+          errEl.classList.add("hidden");
+          errEl.innerHTML = "";
+        }
+      }
+    }
+  }
+
+  const HOME_GRADIENTS = [
+    ["dusk", "Dusk", ["#0F172A", "#4C1D95"]],
+    ["sea", "Sea", ["#0F2942", "#0D9488"]],
+    ["peach", "Peach", ["#4A1942", "#EA580C"]],
+    ["mint", "Mint", ["#064E3B", "#10B981"]],
+    ["mono", "Mono", ["#18181B", "#3F3F46"]],
+    ["aurora", "Aurora", ["#042f2e", "#3b82f6"]],
+    ["sunset", "Sunset", ["#431407", "#db2777"]],
+    ["cyber", "Cyber", ["#1e1b4b", "#ec4899"]],
+    ["crimson", "Crimson", ["#2e0514", "#dc2626"]],
+  ];
+
+  const HOME_SOLID_SWATCHES = [
+    "#1E293B", "#0F172A", "#18181B", "#1E1B4B", "#064E3B", "#4A1942", "#3B0764", "#27272A",
+  ];
+
+  const HOME_THEMES = [
+    ["off", "Clean / Off", "#1e293b"],
+    ["northernLights", "Northern Lights", "#22d3ee"],
+    ["auroraMesh", "Aurora Mesh", "#6366f1"],
+    ["alpineDawn", "Alpine Dawn", "#f59e0b"],
+    ["sakuraBloom", "Sakura Bloom", "#f472b6"],
+    ["deepOcean", "Deep Ocean", "#06b6d4"],
+    ["cyberpunkGrid", "Cyberpunk Grid", "#ec4899"],
+    ["volcanicEmber", "Volcanic Ember", "#f97316"],
+    ["goldenHour", "Golden Hour", "#fbbf24"],
+    ["paperEditorial", "Paper Editorial", "#94a3b8"],
+    ["openRoad", "Open Road", "#3b82f6"],
+    ["desertHighway", "Desert Highway", "#d97706"],
+    ["coastalCliffs", "Coastal Cliffs", "#2563eb"],
+    ["mountainLake", "Mountain Lake", "#38bdf8"],
+    ["riceTerraces", "Rice Terraces", "#22c55e"],
+    ["saturnRise", "Saturn Rise", "#818cf8"],
+    ["moonscape", "Moonscape", "#94a3b8"],
+    ["cityAtNight", "City at Night", "#f43f5e"],
+    ["monsoonForest", "Monsoon Forest", "#10b981"],
+    ["stickers", "Sticker Canvas", "#a78bfa"],
+    ["gradient", "Gradient", "#8b5cf6"],
+    ["solid", "Solid Colour", "#334155"],
+  ];
+
+  function buildHomeBackdropHtml(sets, themeOverride = null, opOverride = null) {
+    const t = themeOverride || sets.homeTheme || "off";
+    const op = opOverride !== null ? opOverride : Math.max(0.15, Math.min(1.0, sets.homeIntensity ?? 0.65));
+    if (t === "off") return "";
+    if (t === "solid") {
+      return `<div class="home-backdrop-svg" style="background:${esc(sets.homeSolidHex || "#1E293B")};opacity:${op}"></div>`;
+    }
+    if (t === "gradient") {
+      const found = HOME_GRADIENTS.find(([id]) => id === sets.homeGradientPreset);
+      const pair = found ? found[2] : [sets.homeGradientHexA || "#0F172A", sets.homeGradientHexB || "#4C1D95"];
+      return `<div class="home-backdrop-svg" style="background:linear-gradient(${sets.homeGradientAngle || 135}deg,${pair[0]},${pair[1]});opacity:${op}"></div>`;
+    }
+    if (t === "auroraMesh") {
+      return `<div class="home-backdrop-svg" style="opacity:${op};background:radial-gradient(60% 55% at 22% 24%,rgba(56,189,248,0.45),transparent 65%),radial-gradient(55% 60% at 78% 28%,rgba(168,85,247,0.42),transparent 68%),radial-gradient(65% 55% at 52% 84%,rgba(16,185,129,0.34),transparent 70%),#090d16"></div>`;
+    }
+    if (t === "paperEditorial") {
+      return `<div class="home-backdrop-svg" style="opacity:${op};background-image:radial-gradient(rgba(148,163,184,0.22) 1px,transparent 1px);background-size:22px 22px"></div>`;
+    }
+    if (t === "stickers") {
+      const count = themeOverride ? 5 : Math.round(8 + (sets.homeDensity ?? 0.5) * 14);
+      const scale = themeOverride ? 0.55 : (sets.homeScale ?? 1.0);
+      const packShapes = {
+        ocean: ["globe", "layers", "bookmark", "ai"],
+        music: ["volume", "ai", "bookmark", "search"],
+        jungle: ["globe", "bookmark", "layers", "rss"],
+        retroTech: ["code", "keyboard", "puzzle", "key"],
+      };
+      const shapes = packShapes[sets.homeStickerPack] || ["search", "ai", "globe", "bookmark", "rss", "puzzle", "key", "layers"];
+      let items = "";
+      for (let i = 0; i < count; i++) {
+        const x = ((i * 37 + 11) % 86) + 5;
+        const y = ((i * 53 + 17) % 78) + 8;
+        const rot = (i * 29) % 45 - 22;
+        items += `<div style="position:absolute;left:${x}%;top:${y}%;width:${Math.round(28 * scale)}px;height:${Math.round(28 * scale)}px;opacity:${0.22 * op};transform:rotate(${rot}deg);color:var(--accent)">${icon(shapes[i % shapes.length])}</div>`;
+      }
+      return `<div class="home-backdrop-svg">${items}</div>`;
+    }
+    const landscapes = {
+      openRoad: ["#0d1526", "#2563eb", "M0 240 L480 155 L960 240 L960 320 L0 320 Z", "M450 320 L480 165 L510 320 Z", ""],
+      desertHighway: ["#291518", "#ea580c", "M0 270 Q320 200 640 250 T960 225 L960 320 L0 320 Z", "M435 320 L480 225 L525 320 Z", "<circle cx='720' cy='105' r='44' fill='#fb923c' opacity='0.28'/>"],
+      coastalCliffs: ["#0c1f2e", "#0284c7", "M0 240 L260 145 L500 220 L780 135 L960 210 L960 320 L0 320 Z", "M0 280 Q480 260 960 285 L960 320 L0 320 Z", ""],
+      mountainLake: ["#0f172a", "#38bdf8", "M0 230 L180 110 L360 200 L580 85 L780 185 L960 120 L960 320 L0 320 Z", "M0 245 H960 V320 H0 Z", "<circle cx='210' cy='72' r='22' fill='#bae6fd' opacity='0.24'/>"],
+      riceTerraces: ["#06221a", "#16a34a", "M0 190 Q480 245 960 190 L960 320 L0 320 Z", "M0 245 Q480 288 960 245 L960 320 L0 320 Z", ""],
+      northernLights: ["#050814", "#22d3ee", "M0 150 Q240 35 480 135 T960 95 L960 205 Q720 135 480 195 T0 215 Z", "M0 270 L320 225 L640 265 L960 220 L960 320 L0 320 Z", "<circle cx='180' cy='60' r='2' fill='#fff' opacity='0.6'/><circle cx='760' cy='48' r='2' fill='#fff' opacity='0.5'/>"],
+      saturnRise: ["#080b18", "#6366f1", "M120 265 A260 260 0 0 1 840 265 Z", "", "<ellipse cx='480' cy='210' rx='360' ry='36' fill='none' stroke='#a5b4fc' stroke-width='5' opacity='0.28' transform='rotate(-10 480 210)'/>"],
+      moonscape: ["#0d1117", "#64748b", "M0 255 Q280 205 560 245 T960 225 L960 320 L0 320 Z", "", "<circle cx='710' cy='85' r='36' fill='#e2e8f0' opacity='0.24'/>"],
+      cityAtNight: ["#090d16", "#f43f5e", "M40 320 V190 H110 V320 M140 320 V140 H220 V320 M250 320 V210 H340 V320 M380 320 V110 H470 V320 M520 320 V170 H620 V320 M660 320 V130 H760 V320 M800 320 V200 H900 V320", "", "<circle cx='175' cy='165' r='2' fill='#fde047' opacity='0.7'/><circle cx='425' cy='140' r='2' fill='#fde047' opacity='0.7'/>"],
+      monsoonForest: ["#061c18", "#059669", "M0 220 Q300 165 600 215 T960 185 L960 320 L0 320 Z", "M0 275 Q360 230 960 270 L960 320 L0 320 Z", ""],
+      alpineDawn: ["#1f1024", "#f59e0b", "M0 250 L210 130 L420 215 L660 95 L960 235 L960 320 L0 320 Z", "M0 285 Q480 245 960 285 L960 320 L0 320 Z", "<circle cx='660' cy='140' r='64' fill='#fbbf24' opacity='0.24'/>"],
+      sakuraBloom: ["#1e1026", "#f472b6", "M0 255 Q280 190 580 235 T960 210 L960 320 L0 320 Z", "", "<circle cx='180' cy='88' r='8' fill='#f9a8d4' opacity='0.35'/><circle cx='390' cy='58' r='6' fill='#fbcfe8' opacity='0.3'/><circle cx='780' cy='102' r='9' fill='#f472b6' opacity='0.32'/><circle cx='640' cy='72' r='5' fill='#fbcfe8' opacity='0.28'/>"],
+      deepOcean: ["#031525", "#06b6d4", "M0 195 Q240 160 480 195 T960 185 L960 320 L0 320 Z", "M0 245 Q260 220 520 245 T960 240 L960 320 L0 320 Z", "<path d='M320 0 L410 320 H250 Z' fill='#67e8f9' opacity='0.07'/><path d='M620 0 L740 320 H540 Z' fill='#67e8f9' opacity='0.06'/>"],
+      cyberpunkGrid: ["#120726", "#ec4899", "M0 215 H960 V320 H0 Z", "M480 215 L0 320 M480 215 L220 320 M480 215 L740 320 M480 215 L960 320", "<circle cx='480' cy='175' r='58' fill='#f43f5e' opacity='0.28'/>"],
+      volcanicEmber: ["#160c0c", "#f97316", "M0 255 L260 155 L480 210 L730 140 L960 245 L960 320 L0 320 Z", "", "<circle cx='280' cy='110' r='3' fill='#fdba74' opacity='0.5'/><circle cx='620' cy='85' r='4' fill='#fb923c' opacity='0.45'/>"],
+      goldenHour: ["#2c120d", "#fbbf24", "M0 235 Q320 185 640 225 T960 205 L960 320 L0 320 Z", "M0 278 Q440 245 960 272 L960 320 L0 320 Z", "<circle cx='480' cy='130' r='52' fill='#fde047' opacity='0.26'/>"],
+    };
+    const [c1, c2, p1, p2, extra] = landscapes[t] || landscapes.northernLights;
+    const gid = `hb-${t}-${themeOverride ? "m" : "f"}`;
+    return `<svg class="home-backdrop-svg" viewBox="0 0 960 320" preserveAspectRatio="xMidYMid slice" style="opacity:${op}">
+      <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}" stop-opacity="0.52"/></linearGradient></defs>
+      <rect width="960" height="320" fill="url(#${gid})"/>
+      ${extra || ""}
+      ${p1 ? `<path d="${p1}" fill="${c2}" opacity="0.28"/>` : ""}
+      ${p2 ? `<path d="${p2}" fill="#ffffff" opacity="0.12" stroke="${c2}" stroke-opacity="0.2"/>` : ""}
+    </svg>`;
+  }
+
+  function renderHomeView(s) {
+    const el = document.getElementById("home-view");
+    const sets = s.settings;
+    const activeInp = document.activeElement?.id === "home-input";
+    const typedDraft = activeInp ? document.activeElement.value : "";
+    if (activeInp) {
+      // Never destroy #home-input while user is actively typing
+      return;
+    }
+
+    const activeSpace = (s.spaces || []).find((sp) => sp.id === s.activeSpaceId);
+    const effectiveTheme = activeSpace?.homeTheme || sets.homeTheme || "off";
+    const effectiveSets = { ...sets, homeTheme: effectiveTheme };
+    const now = new Date();
+    const hr = now.getHours();
+    const greet = hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
+    const timeStr = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const activeThemeEntry = HOME_THEMES.find(([id]) => id === effectiveTheme) || HOME_THEMES[0];
+
+    // Deduplicate recent visited sites by host + clean label for crisp wrapped pills
+    const seenHosts = new Set();
+    const pills = [];
+    for (const hv of s.history || []) {
+      const h = hostOf(hv.url).replace(/^www\./, "");
+      if (!h || seenHosts.has(h)) continue;
+      seenHosts.add(h);
+      const label = (hv.title && hv.title.length < 28 ? hv.title : h);
+      pills.push({ url: hv.url, host: h, label });
+      if (pills.length >= 8) break;
+    }
+
+    const bmPills = (s.bookmarks?.children || []).filter((b) => b.url).slice(0, 8);
+
+    el.innerHTML = `
+      ${buildHomeBackdropHtml(effectiveSets)}
+      <div class="home-content">
+        <div class="home-meta-pill">
+          <span class="home-space-dot"></span>
+          <span>${esc(activeSpace?.name || "Personal")} · ${greet} · ${esc(timeStr)}</span>
+        </div>
+        <div class="home-brand">
+          <span class="home-brand-mark">${LOGOMARK_SVG}</span>
+          <h1 class="home-brand-title">Search</h1>
+        </div>
+        <div class="home-search-pill" id="home-omnibox-trigger">
+          <span class="addr-icon">${icon("search")}</span>
+          <input id="home-input" class="home-search-input" placeholder="Search the web or enter a website…" value="${esc(typedDraft)}" autocomplete="off" />
+          <span class="home-kbd-hint">Ctrl+L</span>
+          <button type="button" class="home-go-btn" id="home-go-btn" title="Search">${icon("forward")}</button>
+        </div>
+        ${
+          sets.showHomeSiteTiles && pills.length > 0
+            ? `<div class="home-tiles-group">
+                <span class="home-tiles-label">Recent</span>
+                <div class="home-tiles-wrap">
+                  ${pills
+                    .map(
+                      (p) => `<button class="home-tile-pill" data-home-url="${esc(p.url)}" title="${esc(p.url)}">
+                        ${renderFaviconImg(p.url, p.label, 14)}
+                        <span>${esc(p.label)}</span>
+                      </button>`
+                    )
+                    .join("")}
+                </div>
+              </div>`
+            : ""
+        }
+        ${
+          sets.showHomeBookmarksGrid && bmPills.length > 0
+            ? `<div class="home-tiles-group" style="opacity:0.9">
+                <span class="home-tiles-label">Favorites</span>
+                <div class="home-tiles-wrap">
+                  ${bmPills
+                    .map(
+                      (b) => `<button class="home-tile-pill" data-home-url="${esc(b.url)}" title="${esc(b.url)}">
+                        <span class="addr-icon">${icon("bookmark")}</span>
+                        <span>${esc(b.title)}</span>
+                      </button>`
+                    )
+                    .join("")}
+                </div>
+              </div>`
+            : ""
+        }
+      </div>
+      <button class="home-theme-corner" id="btn-home-theme" title="Customize Home Theme">
+        <span class="home-theme-dot" style="background:${activeThemeEntry[2]}"></span>
+        <span>${esc(activeThemeEntry[1])}</span>
+      </button>
+    `;
+
+    const inp = el.querySelector("#home-input");
+    const trigger = el.querySelector("#home-omnibox-trigger");
+    trigger.addEventListener("mousedown", (e) => {
+      if (e.target.closest("#home-go-btn")) return;
+      if (sets.floatingNewTabField) {
+        e.preventDefault();
+        openOmnibox(inp.value);
+      }
+    });
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && inp.value.trim()) {
+        post({ type: "navigate", input: inp.value, shift: e.shiftKey });
+      }
+    });
+    el.querySelector("#home-go-btn").addEventListener("click", () => {
+      if (inp.value.trim()) {
+        post({ type: "navigate", input: inp.value, shift: false });
+      } else {
+        openOmnibox("");
+      }
+    });
+    el.querySelectorAll("[data-home-url]").forEach((b) =>
+      b.addEventListener("click", () => post({ type: "navigate", input: b.dataset.homeUrl }))
+    );
+    el.querySelector("#btn-home-theme").addEventListener("click", () => openModal("themesdrawer"));
+  }
+
+  function renderSplitChrome(s, activeTab) {
+    const splitEl = document.getElementById("split-chrome");
+    const split = activeTab.splitId ? s.splits.find((sp) => sp.id === activeTab.splitId) : null;
+    if (!split || split.tabIds.length < 2) {
+      splitEl.classList.add("hidden");
+      splitEl.innerHTML = "";
+      return;
+    }
+    splitEl.classList.remove("hidden");
+    const sizes = split.sizes.length === split.tabIds.length ? split.sizes : split.tabIds.map(() => 1 / split.tabIds.length);
+    const stageW = document.getElementById("stage-slot").clientWidth;
+    const stageH = document.getElementById("stage-slot").clientHeight;
+
+    let accX = 0;
+    let html = "";
+    split.tabIds.forEach((tid, idx) => {
+      const w = Math.round(sizes[idx] * stageW);
+      const isFocused = (split.focusedTabId || activeTab.id) === tid;
+      if (isFocused) {
+        html += `<div class="split-focus-ring" style="left:${accX + 1}px;top:1px;width:${Math.max(40, w - 6)}px;height:${Math.max(40, stageH - 2)}px"></div>`;
+      }
+      accX += w;
+      if (idx < split.tabIds.length - 1) {
+        html += `<div class="split-gutter" data-gutter="${idx}" style="left:${accX - 4}px"></div>`;
+      }
+    });
+    splitEl.innerHTML = html;
+
+    splitEl.querySelectorAll("[data-gutter]").forEach((gut) => {
+      gut.addEventListener("mousedown", (ev) => {
+        ev.preventDefault();
+        const gIdx = Number(gut.dataset.gutter);
+        const startX = ev.clientX;
+        const orig = [...sizes];
+        const move = (m) => {
+          const dx = (m.clientX - startX) / Math.max(200, stageW);
+          const next = [...orig];
+          if (orig[gIdx] + dx > 0.16 && orig[gIdx + 1] - dx > 0.16) {
+            next[gIdx] = +(orig[gIdx] + dx).toFixed(4);
+            next[gIdx + 1] = +(orig[gIdx + 1] - dx).toFixed(4);
+            post({ type: "resize_split", splitId: split.id, sizes: next });
+          }
+        };
+        const up = () => {
+          window.removeEventListener("mousemove", move);
+          window.removeEventListener("mouseup", up);
+        };
+        window.addEventListener("mousemove", move);
+        window.addEventListener("mouseup", up);
+      });
+    });
+  }
+
+  function renderSidePanel(s) {
+    const sp = document.getElementById("side-panel");
+    const show = s.settings.showSidePanel;
+    sp.classList.toggle("hidden", !show);
+    if (!show) return;
+
+    const isAi = !s.settings.sidePanelCurrentUrl || s.settings.sidePanelCurrentUrl.startsWith("ai://");
+    const hdr = document.getElementById("side-panel-header");
+    hdr.innerHTML = `
+      <div class="row gap-6">
+        <span class="addr-icon" style="color:var(--accent)">${icon(isAi ? "ai" : "panel")}</span>
+        <strong style="font-size:12.5px">${isAi ? "Assistant" : "Side Panel"}</strong>
+      </div>
+      <div class="row gap-4">
+        <button class="icon-btn" id="sp-ai-clear" title="Clear conversation">${icon("trash")}</button>
+        <button class="icon-btn" id="sp-close" title="Close">${icon("close")}</button>
+      </div>
+    `;
+    hdr.querySelector("#sp-ai-clear").onclick = () => post({ type: "ai_clear" });
+    hdr.querySelector("#sp-close").onclick = () => post({ type: "close_side_panel" });
+
+    const body = document.getElementById("side-panel-body");
+    if (!isAi) {
+      body.innerHTML = `<div style="font-size:12px;color:var(--text-secondary)">Showing live side page: ${esc(s.settings.sidePanelCurrentUrl)}</div>`;
+      return;
+    }
+
+    const ctx = s.aiPageContext || {};
+    const prov = s.settings.aiProvider || "local";
+    const needsCloudKey = ["anthropic", "openAi", "gemini", "openRouter"].includes(prov);
+    const hasKey = Boolean(s.aiKeysConfigured?.[prov]);
+
+    if (!body.querySelector("#ai-prompt-input")) {
+      body.innerHTML = `
+        <div class="ai-provider-bar">
+          <div class="row gap-6">
+            <select id="ai-sp-provider" class="select" style="flex:1;height:28px;font-size:11.5px">
+              <option value="local">Local Built-in / Loopback</option>
+              <option value="gemini">Google Gemini</option>
+              <option value="openAi">OpenAI</option>
+              <option value="anthropic">Anthropic Claude</option>
+              <option value="openRouter">OpenRouter</option>
+              <option value="ollama">Ollama (Local)</option>
+              <option value="lmStudio">LM Studio (Local)</option>
+            </select>
+            <button class="btn" id="btn-ai-summarize" style="height:28px;padding:0 9px;font-size:11.5px">Summarize</button>
+            <button class="btn" id="btn-ai-deck" style="height:28px;padding:0 9px;font-size:11.5px" title="Turn workspace context into slides">Deck</button>
+          </div>
+          <div id="ai-sp-key-row" class="ai-key-box hidden">
+            <input id="ai-sp-key-inp" type="password" class="input" style="flex:1;height:26px;font-size:11.5px" placeholder="Paste API key…" />
+            <button id="ai-sp-key-save" class="btn btn-primary" style="height:26px;padding:0 9px;font-size:11.5px">Save</button>
+          </div>
+        </div>
+        <div class="card-row" style="padding:7px 10px;border:1px solid var(--border-subtle);border-radius:9px">
+          <div style="min-width:0;flex:1" id="ai-page-meta"></div>
+        </div>
+        <div id="ai-inj-wrap"></div>
+        <div class="ai-messages" id="ai-msg-scroll"></div>
+        <div class="row gap-6">
+          <input id="ai-prompt-input" class="input" style="flex:1" placeholder="Ask about this page or workspace…" />
+          <button class="btn btn-primary" id="ai-send-btn">Ask</button>
+        </div>
+      `;
+      body.querySelector("#ai-sp-provider").onchange = (e) =>
+        post({ type: "update_settings", patch: { aiProvider: e.target.value } });
+      body.querySelector("#ai-sp-key-save").onclick = () => {
+        const kInp = body.querySelector("#ai-sp-key-inp");
+        if (kInp.value.trim()) {
+          const curProv = body.querySelector("#ai-sp-provider").value;
+          post({ type: "save_ai_key", provider: curProv, apiKey: kInp.value.trim() });
+          kInp.value = "";
+        }
+      };
+      body.querySelector("#btn-ai-summarize").onclick = () => post({ type: "ai_summarize" });
+      body.querySelector("#btn-ai-deck").onclick = () => {
+        post({ type: "generate_deck", topic: state.s?.tabs?.find((t) => t.id === state.s?.activeTabId)?.title || "" });
+        openModal("decks");
+      };
+      const aiInp = body.querySelector("#ai-prompt-input");
+      const sendAi = () => {
+        if (aiInp.value.trim()) {
+          post({ type: "ai_send", prompt: aiInp.value.trim() });
+          aiInp.value = "";
+        }
+      };
+      body.querySelector("#ai-send-btn").onclick = sendAi;
+      aiInp.addEventListener("keydown", (e) => e.key === "Enter" && sendAi());
+    }
+
+    const provSel = body.querySelector("#ai-sp-provider");
+    if (provSel && provSel.value !== prov) provSel.value = prov;
+    const keyRow = body.querySelector("#ai-sp-key-row");
+    if (keyRow) keyRow.classList.toggle("hidden", !needsCloudKey || hasKey);
+
+    body.querySelector("#ai-page-meta").innerHTML = `
+      <div style="font-size:11.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(ctx.title || "Active Workspace")}</div>
+      <div style="font-size:10.5px;color:var(--text-muted)">${needsCloudKey ? (hasKey ? "✓ Key saved encrypted" : "Paste key above to connect") : "Built-in Local Analyzer ready"}</div>
+    `;
+    body.querySelector("#ai-inj-wrap").innerHTML = ctx.injectionWarning
+      ? `<div class="injection-warn">Page text contains instruction-like phrases. BrexSearch fences page text strictly as untrusted data.</div>`
+      : "";
+    body.querySelector("#ai-send-btn").textContent = s.aiStreaming ? "…" : "Ask";
+    const sc = body.querySelector("#ai-msg-scroll");
+    const msgs = s.aiMessages || [];
+    sc.innerHTML =
+      (msgs.length === 0 && !s.aiStreaming
+        ? `<div class="ai-msg assistant" style="opacity:0.8">Ask a question about this page, click <strong>Summarize</strong>, or generate a presentation with <strong>Deck</strong>.</div>`
+        : msgs.map((m) => `<div class="ai-msg ${m.role === "user" ? "user" : "assistant"}">${esc(m.content)}</div>`).join("")) +
+      (s.aiStreaming ? `<div class="ai-msg assistant">${esc(s.aiStreamBuffer || "Thinking…")}</div>` : "");
+    sc.scrollTop = sc.scrollHeight;
+  }
+
+  function renderFindBar() {
+    const s = state.s;
+    const bar = document.getElementById("find-bar");
+    bar.classList.toggle("hidden", !s?.findBarOpen);
+    if (!s?.findBarOpen) return;
+    if (!bar.querySelector("#find-inp")) {
+      bar.innerHTML = `
+        <span class="addr-icon">${icon("search")}</span>
+        <input id="find-inp" class="input" style="width:170px;height:26px" placeholder="Find on page…" value="${esc(s.findQuery || "")}" />
+        <span id="find-stat" style="font-size:11px;color:var(--text-muted);min-width:34px;text-align:center"></span>
+        <button class="icon-btn" id="find-prev" title="Previous">${icon("chevRight")}</button>
+        <button class="icon-btn" id="find-next" title="Next">${icon("chevDown")}</button>
+        <button class="icon-btn" id="find-x" title="Close">${icon("close")}</button>
+      `;
+      const fi = bar.querySelector("#find-inp");
+      fi.addEventListener("input", () => post({ type: "find_in_page", query: fi.value, forward: true, reset: true }));
+      fi.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") post({ type: "find_in_page", query: fi.value, forward: !e.shiftKey, reset: false });
+        if (e.key === "Escape") post({ type: "close_find_bar" });
+      });
+      bar.querySelector("#find-prev").onclick = () => post({ type: "find_in_page", query: fi.value, forward: false, reset: false });
+      bar.querySelector("#find-next").onclick = () => post({ type: "find_in_page", query: fi.value, forward: true, reset: false });
+      bar.querySelector("#find-x").onclick = () => post({ type: "close_find_bar" });
+      fi.focus();
+    }
+    const stat = bar.querySelector("#find-stat");
+    if (stat) stat.textContent = state.findCount > 0 ? `${state.findIndex}/${state.findCount}` : "0/0";
+  }
+
+  function renderToastAndBubble(s) {
+    const lb = document.getElementById("link-bubble");
+    const showL = Boolean(s.hoveredLink && s.settings.showHoveredLinkBubble);
+    lb.classList.toggle("hidden", !showL);
+    if (showL) lb.textContent = s.hoveredLink;
+
+    const tb = document.getElementById("toast-banner");
+    tb.classList.toggle("hidden", !s.transientToast);
+    if (s.transientToast) {
+      tb.textContent = s.transientToast;
+      setTimeout(() => post({ type: "clear_toast" }), 3400);
+    }
+  }
+
+  function renderInternalPage(s, url) {
+    const el = document.getElementById("internal-view");
+    const pageKey = url.toLowerCase();
+    // Preserve input focus & typing inside Settings / History / Passwords across background syncs
+    if (
+      state.renderedInternalKey === pageKey &&
+      document.activeElement &&
+      el.contains(document.activeElement) &&
+      ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)
+    ) {
+      if (pageKey.includes("history")) renderHistoryRows(s, el);
+      return;
+    }
+    state.renderedInternalKey = pageKey;
+    const savedScroll = el.scrollTop;
+    const low = pageKey;
+    if (low.includes("history")) renderHistoryPage(s, el);
+    else if (low.includes("bookmarks")) renderBookmarksPage(s, el);
+    else if (low.includes("downloads")) renderDownloadsPage(s, el);
+    else if (low.includes("archive")) renderArchivePage(s, el);
+    else if (low.includes("import")) renderImportingPage(s, el);
+    else if (low.includes("passwords")) renderPasswordsPage(s, el);
+    else if (low.includes("whatsnew") || low.includes("releasenotes")) renderWhatsNewPage(s, el);
+    else renderSettingsPage(s, el);
+    el.scrollTop = savedScroll;
+  }
+
+  function toggleRow(label, sub, checked, key, ic = "") {
+    return `<div class="card-row">
+      <div class="card-row-main">
+        ${ic ? `<span class="card-leading-icon">${icon(ic)}</span>` : ""}
+        <div><div class="card-label">${esc(label)}</div>${sub ? `<div class="card-sub">${esc(sub)}</div>` : ""}</div>
+      </div>
+      <button class="toggle ${checked ? "on" : ""}" data-toggle-key="${key}"></button>
+    </div>`;
+  }
+
+  function selectRow(label, sub, val, key, options, ic = "") {
+    return `<div class="card-row">
+      <div class="card-row-main">
+        ${ic ? `<span class="card-leading-icon">${icon(ic)}</span>` : ""}
+        <div><div class="card-label">${esc(label)}</div>${sub ? `<div class="card-sub">${esc(sub)}</div>` : ""}</div>
+      </div>
+      <select class="select" data-select-key="${key}">
+        ${options.map(([v, t]) => `<option value="${esc(v)}" ${v === val ? "selected" : ""}>${esc(t)}</option>`).join("")}
+      </select>
+    </div>`;
+  }
+
+  function segRow(label, sub, val, key, options, ic = "") {
+    return `<div class="card-row">
+      <div class="card-row-main">
+        ${ic ? `<span class="card-leading-icon">${icon(ic)}</span>` : ""}
+        <div><div class="card-label">${esc(label)}</div>${sub ? `<div class="card-sub">${esc(sub)}</div>` : ""}</div>
+      </div>
+      <div class="seg-control">
+        ${options
+          .map(
+            ([v, t]) =>
+              `<button type="button" class="seg-btn ${v === val ? "active" : ""}" data-set-key="${key}" data-set-val='${esc(JSON.stringify(v))}'>${esc(t)}</button>`
+          )
+          .join("")}
+      </div>
+    </div>`;
+  }
+
+  function sliderRow(label, sub, val, min, max, step, key, ic = "") {
+    const pct = Math.round(((Number(val) - min) / Math.max(0.0001, max - min)) * 100);
+    return `<div class="card-row">
+      <div class="card-row-main">
+        ${ic ? `<span class="card-leading-icon">${icon(ic)}</span>` : ""}
+        <div><div class="card-label">${esc(label)}</div>${sub ? `<div class="card-sub">${esc(sub)}</div>` : ""}</div>
+      </div>
+      <input type="range" class="appearance-slider" data-range-key="${key}" min="${min}" max="${max}" step="${step}" value="${Number(val)}" style="background:linear-gradient(90deg,var(--accent) ${pct}%,var(--surface-pill-hover) ${pct}%)" />
+    </div>`;
+  }
+
+  function bindSettingsHandlers(container) {
+    container.querySelectorAll("[data-toggle-key]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const k = btn.dataset.toggleKey;
+        const on = !btn.classList.contains("on");
+        post({ type: "update_settings", patch: { [k]: on } });
+      })
+    );
+    container.querySelectorAll("[data-select-key]").forEach((sel) =>
+      sel.addEventListener("change", () => {
+        const val = sel.value === "" ? null : sel.value;
+        post({ type: "update_settings", patch: { [sel.dataset.selectKey]: val } });
+      })
+    );
+    container.querySelectorAll("[data-set-key]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const val = JSON.parse(btn.dataset.setVal);
+        post({ type: "update_settings", patch: { [btn.dataset.setKey]: val } });
+      })
+    );
+    container.querySelectorAll("[data-range-key]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const min = parseFloat(inp.min || "0");
+        const max = parseFloat(inp.max || "1");
+        const cur = parseFloat(inp.value);
+        const pct = Math.round(((cur - min) / Math.max(0.0001, max - min)) * 100);
+        inp.style.background = `linear-gradient(90deg,var(--accent) ${pct}%,var(--surface-pill-hover) ${pct}%)`;
+        if (inp.dataset.rangeKey === "glassGrain" && state.s?.settings?.glassEnabled) {
+          document.getElementById("glass-grain").style.opacity = String(cur);
+        } else if (inp.dataset.rangeKey === "glassClear" && state.s?.settings?.glassEnabled) {
+          const baseOp = Number(state.s?.resolvedWash?.opacity ?? 0.94);
+          document.documentElement.style.setProperty("--wash-op", String(Math.max(0.22, baseOp * (1 - cur * 0.62))));
+        }
+      });
+      inp.addEventListener("change", () => {
+        post({ type: "update_settings", patch: { [inp.dataset.rangeKey]: parseFloat(inp.value) } });
+      });
+    });
+  }
+
+  function renderSettingsPage(s, el) {
+    const sets = s.settings;
+    const cats = [
+      ["general", "General", "settings"],
+      ["appearance", "Appearance", "eye"],
+      ["themes", "Themes", "palette"],
+      ["tabs", "Tabs", "layers"],
+      ["browsing", "Browsing", "globe"],
+      ["spaces", "Spaces & Pins", "pin"],
+      ["passwords", "Passwords", "key"],
+      ["privacy", "Privacy", "shield"],
+      ["shortcuts", "Shortcuts", "keyboard"],
+      ["ai", "AI Assistant", "ai"],
+      ["extensions", "Extensions", "puzzle"],
+      ["developer", "Developer", "code"],
+    ];
+    const activeTabUrl = s.tabs.find((t) => t.id === s.activeTabId)?.url || "";
+    if (activeTabUrl.toLowerCase().startsWith("search://settings/") && state.lastSettingsUrl !== activeTabUrl) {
+      state.lastSettingsUrl = activeTabUrl;
+      const sub = activeTabUrl.slice("search://settings/".length).split(/[/?#]/)[0].toLowerCase();
+      if (cats.some(([id]) => id === sub)) state.settingsCat = sub;
+    }
+
+    let body = "";
+    const c = state.settingsCat;
+    if (c === "general") {
+      body = `
+        <h2 class="page-title">General</h2>
+        <div class="card-group">
+          <div class="card-row">
+            <div><div class="card-label">Default Browser</div><div class="card-sub">${s.isDefaultBrowser ? "BrexSearch is your default browser." : "Make BrexSearch your default browser on Windows."}</div></div>
+            <button class="btn ${s.isDefaultBrowser ? "" : "btn-primary"}" id="st-default-br">${s.isDefaultBrowser ? "Registered" : "Set Default…"}</button>
+          </div>
+          ${toggleRow("Confirm before quitting", "Warn before closing BrexSearch with open tabs.", sets.confirmBeforeQuitting, "confirmBeforeQuitting")}
+          ${selectRow("Webmail client for mailto:", "", sets.webmail, "webmail", [["none", "System Default"], ["gmail", "Gmail"], ["outlook", "Outlook"], ["fastmail", "Fastmail"], ["proton", "Proton Mail"]])}
+          <div class="card-row">
+            <div><div class="card-label">Downloads Folder</div><div class="card-sub">${esc(sets.downloadsFolder)}</div></div>
+            <button class="btn" id="st-pick-dl">Choose…</button>
+          </div>
+          ${toggleRow("Ask where to save each file", "", sets.askWhereToSave, "askWhereToSave")}
+          ${toggleRow("Show Windows Screenshots in Downloads", "", sets.showScreenshotsInDownloads, "showScreenshotsInDownloads")}
+        </div>
+        <div class="card-group">
+          <div class="card-row">
+            <div><div class="card-label">Workspace Folder Sync</div><div class="card-sub">${esc(sets.folderSyncPath || "Sync Spaces, Pins, and Bookmarks via OneDrive / Dropbox / iCloud folder")}</div></div>
+            <div class="row gap-6">
+              <button class="btn" id="st-pick-sync">Choose Folder…</button>
+              <button class="btn" id="st-sync-now">Sync Now</button>
+            </div>
+          </div>
+          ${toggleRow("Enable automatic folder sync", "", sets.folderSyncEnabled, "folderSyncEnabled")}
+          <div class="card-row">
+            <div><div class="card-label">BrexSearch Updates</div><div class="card-sub">Current version ${esc(s.version)}</div></div>
+            <button class="btn" id="st-chk-upd">Check for Updates</button>
+          </div>
+        </div>`;
+    } else if (c === "appearance") {
+      const tabLayoutThumb = (id, label, inner) => `
+        <button type="button" class="layout-choice ${sets.tabsLayout === id ? "selected" : ""}" data-set-key="tabsLayout" data-set-val='${JSON.stringify(id)}'>
+          <div class="layout-thumb">${inner}</div>
+          <span>${label}</span>
+        </button>`;
+      const pageCardThumb = (val, label, inner) => `
+        <button type="button" class="layout-choice ${Boolean(sets.pageAsCard) === val ? "selected" : ""}" data-set-key="pageAsCard" data-set-val='${JSON.stringify(val)}'>
+          <div class="layout-thumb">${inner}</div>
+          <span>${label}</span>
+        </button>`;
+      body = `
+        <h2 class="page-title">Appearance</h2>
+        <div class="settings-group-header">${icon("layers")}<span>WINDOW</span></div>
+        <div class="card-group">
+          <div class="card-row card-row-stack">
+            <div class="card-row-head">
+              <span class="card-leading-icon">${icon("split")}</span>
+              <div>
+                <div class="card-label">Tabs</div>
+                <div class="card-sub">Across the top of the window, down a side as a column, or as icons only</div>
+              </div>
+            </div>
+            <div class="layout-picker-grid">
+              ${tabLayoutThumb("top", "Top", '<span class="lt-bar-top"></span><span class="lt-page-below"></span>')}
+              ${tabLayoutThumb("left", "Left", '<span class="lt-col-left"></span><span class="lt-page-card"></span>')}
+              ${tabLayoutThumb("right", "Right", '<span class="lt-col-right"></span><span class="lt-page-card" style="left:6px;right:25px"></span>')}
+              ${tabLayoutThumb("icons", "Icons only", '<span class="lt-col-icons"></span><span class="lt-page-icons"></span>')}
+            </div>
+          </div>
+          ${toggleRow("Hide the column until the pointer reaches the edge", "The page takes the whole window; Ctrl+S keeps the tabs out", sets.sidebarHidesUntilEdge, "sidebarHidesUntilEdge", "fold")}
+          ${toggleRow("Slide the column in and out", "A gentler slide when Ctrl+S or the window's edge brings the column out or puts it away", sets.slideColumn, "slideColumn", "split")}
+          ${toggleRow("Ctrl+S makes the column icons only", "The tabs stay in sight as a narrow column of icons; Ctrl+S again brings the titles back", sets.foldToIconsOnly, "foldToIconsOnly", "layers")}
+          <div class="card-row card-row-stack">
+            <div class="card-row-head">
+              <span class="card-leading-icon">${icon("max")}</span>
+              <div>
+                <div class="card-label">The page as a card</div>
+                <div class="card-sub">A little room around the page, with rounded corners</div>
+              </div>
+            </div>
+            <div class="layout-picker-grid">
+              ${pageCardThumb(true, "As a card", '<span class="lt-col-left"></span><span class="lt-page-card"></span>')}
+              ${pageCardThumb(false, "Edge to edge", '<span class="lt-col-left"></span><span class="lt-page-edge"></span>')}
+            </div>
+          </div>
+          ${toggleRow("Always show the address bar", "The page's full address, to type in", sets.alwaysShowAddressBar, "alwaysShowAddressBar", "link")}
+          ${toggleRow("Glass", "What is behind the window shows through the tabs and the frame, blurred", sets.glassEnabled, "glassEnabled", "eye")}
+          ${segRow("Glass style", "Frosted, or Windows Acrylic Liquid Glass", sets.glassStyle || "frosted", "glassStyle", [["frosted", "Frosted"], ["liquid", "Liquid"]], "palette")}
+          ${sliderRow("Transparency", "From the space's colour on the glass to clear glass", sets.glassClear ?? 0.35, 0, 1, 0.02, "glassClear", "moon")}
+          ${sliderRow("Grain", "A still noise over the glass", sets.glassGrain ?? 0.06, 0, 0.22, 0.01, "glassGrain", "reader")}
+        </div>
+
+        <div class="settings-group-header">${icon("reader")}<span>TABS</span></div>
+        <div class="card-group">
+          ${toggleRow("Liquid Glass tab", "The tab you're on under a pane of Liquid Glass that glides, stretches and settles", sets.liquidGlassTab, "liquidGlassTab", "palette")}
+          ${segRow("Tabs show", "Beside the title, and on a pinned square", sets.tabGlyph || "icons", "tabGlyph", [["letters", "Letters"], ["icons", "Site icons"]], "globe")}
+          ${toggleRow("High contrast text", "Tab titles in black or white, instead of soft grey", sets.highContrastTabText, "highContrastTabText", "eye")}
+          ${toggleRow("Show how far you've read", "The tab you're on fills with grey as you scroll down", sets.showReadingProgress, "showReadingProgress", "reader")}
+          ${toggleRow("Tabs give when pressed", "A tab sinks a little under the pointer, as in Arc", sets.tabsGiveOnPress, "tabsGiveOnPress", "check")}
+          ${toggleRow("Show the bookmarks bar", "Your bookmarks in a row above the page", sets.showBookmarksBar, "showBookmarksBar", "bookmark")}
+        </div>
+
+        <div class="settings-group-header">${icon("settings")}<span>THEME & EXTRAS</span></div>
+        <div class="card-group">
+          ${segRow("Window Look", "Match Windows or choose Dark / Light", sets.look || "system", "look", [["system", "System"], ["dark", "Dark"], ["light", "Light"]], "moon")}
+          ${toggleRow("Compact tab strip", "", sets.compactTabStrip, "compactTabStrip", "layers")}
+          ${toggleRow("Roomy tabs", "", sets.roomyTabs, "roomyTabs", "layers")}
+          ${toggleRow("Reduce animations", "Make transitions immediate across the interface.", sets.reduceAnimations, "reduceAnimations", "eye")}
+          ${toggleRow("Darken light websites (Dusk)", "", sets.darkenLightPages, "darkenLightPages", "moon")}
+          <div class="card-row">
+            <div><div class="card-label">Arc Setup Preset</div><div class="card-sub">Configure sidebar left, pinned rows, peek, auto-archive, and floating video in one click.</div></div>
+            <div class="row gap-6">
+              ${s.arcPresetActive ? `<button class="btn" id="st-undo-arc">Undo Arc Setup</button>` : `<button class="btn btn-primary" id="st-arc-preset">Try Arc Setup</button>`}
+            </div>
+          </div>
+        </div>`;
+    } else if (c === "themes") {
+      body = `
+        <h2 class="page-title">New Tab Themes</h2>
+        <div class="card-group">
+          ${selectRow("Ambient Backdrop", "", sets.homeTheme, "homeTheme", HOME_THEMES.map(([id, label]) => [id, label]))}
+          ${selectRow("Gradient Preset", "", sets.homeGradientPreset, "homeGradientPreset", HOME_GRADIENTS.map(([id, label]) => [id, label]))}
+          ${toggleRow("Show Recent Site Pills on New Tab", "", sets.showHomeSiteTiles, "showHomeSiteTiles")}
+          ${toggleRow("Show Bookmarks Tiles on New Tab", "", sets.showHomeBookmarksGrid, "showHomeBookmarksGrid")}
+        </div>`;
+    } else if (c === "tabs") {
+      body = `
+        <h2 class="page-title">Tabs & Lifecycle</h2>
+        <div class="card-group">
+          ${selectRow("New tabs open", "", sets.newTabPlace, "newTabPlace", [["end", "At End of List"], ["afterCurrent", "After Current Tab"], ["top", "At Top of List"]])}
+          ${selectRow("Sleep idle tabs pace", "", sets.sleepPace, "sleepPace", [["never", "Never"], ["later", "Later (2h)"], ["normal", "Normal (30m / 15m battery)"], ["sooner", "Sooner (10m)"]])}
+          ${selectRow("Auto-archive unused tabs after", "Archived tabs remain searchable for 30 days.", sets.autoCloseTabsAfter, "autoCloseTabsAfter", [["never", "Never"], ["halfDay", "12 Hours"], ["day", "24 Hours"], ["week", "7 Days"], ["month", "30 Days"]])}
+          ${toggleRow("Sleep idle tabs automatically", "", sets.sleepIdleTabs, "sleepIdleTabs")}
+          ${toggleRow("Dim sleeping tabs in sidebar", "", sets.dimSleepingTabs, "dimSleepingTabs")}
+          ${toggleRow("Open DevTools/sized popups in Little Window", "", sets.openSizedPopupsInSmallWindows, "openSizedPopupsInSmallWindows")}
+          ${toggleRow("Show Ctrl+1..8 numbers on tabs", "", sets.showTabShortcutNumbers, "showTabShortcutNumbers")}
+          ${toggleRow("Double-click tab to rename", "", sets.doubleClickToRename, "doubleClickToRename")}
+        </div>`;
+    } else if (c === "browsing") {
+      body = `
+        <h2 class="page-title">Browsing & Search</h2>
+        <div class="card-group">
+          ${selectRow("Default Search Engine", "", sets.searchEngine, "searchEngine", [["google", "Google"], ["duckDuckGo", "DuckDuckGo"], ["bing", "Bing"], ["ecosia", "Ecosia"], ["startpage", "Startpage"], ["kagi", "Kagi"], ["brave", "Brave Search"], ["qwant", "Qwant"]])}
+          ${toggleRow("Live engine auto-suggestions", "", sets.engineSuggests, "engineSuggests")}
+          ${toggleRow("Auto-render Markdown files (.md)", "", sets.readSiteMarkdown, "readSiteMarkdown")}
+          ${toggleRow("Peek links on Shift+Click", "", sets.peekLinks, "peekLinks")}
+          ${toggleRow("Alt+Click opens in Split View", "", sets.altClickOpensSplit, "altClickOpensSplit")}
+          ${toggleRow("Space & Arrows control videos", "", sets.spaceAndArrowsControlVideos, "spaceAndArrowsControlVideos")}
+          ${toggleRow("Middle-click auto-scroll", "", sets.middleClickAutoScroll, "middleClickAutoScroll")}
+          ${toggleRow("Show hovered link URL pill", "", sets.showHoveredLinkBubble, "showHoveredLinkBubble")}
+        </div>
+        <h3 style="margin:12px 0 8px">Custom Site Search Keywords</h3>
+        <div class="card-group">
+          ${(s.keywords || [])
+            .map((k) => `<div class="card-row"><div><strong>${esc(k.keyword)}</strong><div class="card-sub">${esc(k.template)}</div></div><button class="btn btn-danger" data-rm-kw="${k.id}">Remove</button></div>`)
+            .join("")}
+          <div class="card-row">
+            <input id="kw-key" class="input" style="width:110px" placeholder="Keyword (e.g. rs)" />
+            <input id="kw-tpl" class="input" style="flex:1" placeholder="https://docs.rs/releases/search?query=%s" />
+            <button class="btn btn-primary" id="kw-add">Add</button>
+          </div>
+        </div>`;
+    } else if (c === "spaces") {
+      body = `
+        <h2 class="page-title">Spaces & Pins</h2>
+        <div class="card-group">
+          ${toggleRow("Enable Spaces", "", sets.spacesEnabled, "spacesEnabled")}
+          ${toggleRow("Ctrl+1..8 switches Spaces", "", sets.commandNumbersSwitchSpaces, "commandNumbersSwitchSpaces")}
+          ${toggleRow("Display Pins as rows", "", sets.pinsAsRows, "pinsAsRows")}
+          ${toggleRow("Route specific sites to Spaces automatically", "", sets.sendLinksToSpaceEnabled, "sendLinksToSpaceEnabled")}
+          <div class="card-row">
+            <div><div class="card-label">Link Rules (Air Traffic Control)</div><div class="card-sub">${(sets.spaceLinkRoutes || []).length} routing rules configured across Spaces</div></div>
+            <button class="btn btn-primary" id="st-open-link-rules">Manage Rules…</button>
+          </div>
+        </div>
+        <div class="card-group">
+          <div class="card-row"><strong>Add Live RSS Feed Folder</strong><button class="btn btn-primary" id="st-add-rss">Add Feed…</button></div>
+          ${s.spaces
+            .map((sp) => `<div class="card-row">
+              <div class="row gap-8"><span class="space-dot" style="background:${esc(sp.colourHex)}"></span><div><strong>${esc(sp.name)}</strong><div class="card-sub">${sp.sharesSignIns ? "Shared sign-ins" : "Isolated cookie profile"}</div></div></div>
+              <button class="btn" data-edit-space="${sp.id}">Customize</button>
+            </div>`)
+            .join("")}
+        </div>`;
+    } else if (c === "passwords") {
+      body = `
+        <h2 class="page-title">Passwords & Autofill</h2>
+        <div class="card-group">
+          ${toggleRow("Offer to save passwords (DPAPI encrypted)", "", sets.offerToSavePasswords, "offerToSavePasswords")}
+          ${toggleRow("Autofill saved sign-ins", "", sets.fillSignIns, "fillSignIns")}
+          ${toggleRow(`Require Windows Hello before revealing (${s.isWindowsHelloAvailable ? "Available" : "PIN/Fallback"})`, "", sets.askWindowsHelloBeforeFilling, "askWindowsHelloBeforeFilling")}
+          ${toggleRow("Autofill contact card", "", sets.fillContactDetails, "fillContactDetails")}
+          <div class="card-row">
+            <div><div class="card-label">Saved Passwords Vault</div><div class="card-sub">${(s.credentialsSummary || []).length} stored accounts</div></div>
+            <button class="btn btn-primary" id="st-open-pw">Open Passwords Manager</button>
+          </div>
+        </div>`;
+    } else if (c === "privacy") {
+      body = `
+        <h2 class="page-title">Privacy & Shield</h2>
+        <div class="card-group">
+          ${toggleRow("Shield Ad & Tracker Blocker", "Blocks ad networks and YouTube ad telemetry.", sets.shieldEnabled, "shieldEnabled")}
+          ${toggleRow("Strip click-tracking URL parameters", "Removes fbclid, gclid, msclkid, igshid, etc.", sets.removeClickTrackers, "removeClickTrackers")}
+          ${toggleRow("Send Global Privacy Control (Sec-GPC: 1)", "", sets.sendGlobalPrivacyControl, "sendGlobalPrivacyControl")}
+          ${toggleRow("Try HTTPS-First on public websites", "", sets.tryHttpsFirst, "tryHttpsFirst")}
+          ${toggleRow("Allow sites to ask for notification permission", "", sets.allowSitesToAskNotifications, "allowSitesToAskNotifications")}
+          <div class="card-row">
+            <div><div class="card-label">Proxy Mode</div><div class="card-sub">Takes effect on next launch for WebView2 network traffic.</div></div>
+            <select class="select" id="st-proxy-mode">
+              <option value="system" ${(sets.proxy?.mode || "system") === "system" ? "selected" : ""}>Windows System Proxy</option>
+              <option value="http" ${sets.proxy?.mode === "http" ? "selected" : ""}>HTTP Proxy</option>
+              <option value="socks5" ${sets.proxy?.mode === "socks5" ? "selected" : ""}>SOCKS5 Proxy</option>
+            </select>
+          </div>
+          ${sets.proxy?.mode && sets.proxy.mode !== "system" ? `<div class="card-row">
+            <input id="st-proxy-host" class="input" style="flex:1" placeholder="Host (e.g. 127.0.0.1)" value="${esc(sets.proxy?.host || "")}" />
+            <input id="st-proxy-port" class="input" style="width:90px" type="number" placeholder="Port" value="${esc(sets.proxy?.port || 8080)}" />
+            <button class="btn btn-primary" id="st-proxy-save">Apply</button>
+          </div>` : ""}
+        </div>`;
+    } else if (c === "shortcuts") {
+      body = `
+        <h2 class="page-title">Keyboard Shortcuts</h2>
+        <div class="card-group">
+          ${(s.commands || [])
+            .map((cmd) => `<div class="card-row">
+              <div><div class="card-label">${esc(cmd.title)}</div><div class="card-sub">${esc(cmd.section)}</div></div>
+              <input class="input" style="width:150px;text-align:center" data-sc-cmd="${esc(cmd.id)}" value="${esc(cmd.effectiveShortcut)}" placeholder="None" />
+            </div>`)
+            .join("")}
+        </div>`;
+    } else if (c === "ai") {
+      body = `
+        <h2 class="page-title">AI Assistant</h2>
+        <div class="card-group">
+          ${toggleRow("Enable AI Assistant", "", sets.aiEnabled, "aiEnabled")}
+          ${selectRow("Active AI Provider", "", sets.aiProvider, "aiProvider", [
+            ["local", "Local Loopback"], ["anthropic", "Anthropic Claude"], ["openAi", "OpenAI"],
+            ["gemini", "Google Gemini"], ["openRouter", "OpenRouter"], ["ollama", "Ollama (127.0.0.1:11434)"], ["lmStudio", "LM Studio (127.0.0.1:1234)"],
+          ])}
+          <div class="card-row">
+            <div>
+              <div class="card-label">API Key for ${esc(sets.aiProvider)}</div>
+              <div class="card-sub" style="${s.aiKeysConfigured?.[sets.aiProvider] ? "color:#34D399;font-weight:600" : ""}">
+                ${s.aiKeysConfigured?.[sets.aiProvider] ? "✓ Saved encrypted in DPAPI vault" : "Not configured"}
+              </div>
+            </div>
+            <div class="row gap-6">
+              <input id="ai-key-inp" type="password" class="input" style="width:210px" placeholder="${s.aiKeysConfigured?.[sets.aiProvider] ? "•••••••• (saved)" : "Paste API key…"}" />
+              <button class="btn btn-primary" id="ai-key-save">Save Key</button>
+              ${s.aiKeysConfigured?.[sets.aiProvider] ? `<button class="btn" id="ai-key-clear">Clear</button>` : ""}
+            </div>
+          </div>
+        </div>`;
+    } else if (c === "extensions") {
+      body = `
+        <h2 class="page-title">Extensions</h2>
+        <div class="card-group">
+          <div class="card-row">
+            <input id="ext-store-inp" class="input" style="flex:1" placeholder="Chrome Web Store URL or 32-char extension ID…" />
+            <button class="btn btn-primary" id="ext-install-btn">Install</button>
+            <button class="btn" id="ext-unpacked-btn">Load Unpacked…</button>
+          </div>
+          ${(s.extensions || []).length === 0
+            ? `<div class="card-row"><span class="card-sub">No extensions installed yet.</span></div>`
+            : (s.extensions || [])
+                .map(
+                  (ext) => `<div class="card-row">
+                  <div><strong>${esc(ext.name)}</strong> <span class="card-sub">v${esc(ext.version)}</span><div class="card-sub">${esc(ext.description)}</div></div>
+                  <div class="row gap-8">
+                    <button class="toggle ${ext.enabled ? "on" : ""}" data-ext-tog="${esc(ext.id)}"></button>
+                    <button class="btn btn-danger" data-ext-rm="${esc(ext.id)}">Remove</button>
+                  </div>
+                </div>`
+                )
+                .join("")}
+        </div>`;
+    } else if (c === "developer") {
+      body = `
+        <h2 class="page-title">Developer & Coding Agents</h2>
+        <div class="card-group">
+          ${toggleRow("Enable Named-Pipe Coding Agents Bridge", "Allows Authenticode-verified external tools to inspect/drive agent tabs.", sets.codingAgentsEnabled, "codingAgentsEnabled")}
+          ${toggleRow("Localhost Developer Mode", "Disables cache / shows DevBar on local dev hosts.", sets.developerModeLocalSites, "developerModeLocalSites")}
+          ${toggleRow("Enable per-site custom CSS Styles", "", sets.enableSiteStyles, "enableSiteStyles")}
+        </div>
+        <h3 style="margin:12px 0 8px">Trusted Agents</h3>
+        <div class="card-group">
+          ${(s.trustedAgents || []).length === 0
+            ? `<div class="card-row"><span class="card-sub">No remembered agents.</span></div>`
+            : (s.trustedAgents || [])
+                .map((ag) => `<div class="card-row"><div><strong>${esc(ag.clientName)}</strong><div class="card-sub">${esc(ag.executablePath)}</div></div><button class="btn btn-danger" data-revoke-agent="${esc(ag.executablePath)}">Revoke</button></div>`)
+                .join("")}
+        </div>`;
+    }
+
+    el.innerHTML = `
+      <div class="settings-shell">
+        <nav class="settings-nav">
+          ${cats.map(([id, title, ic]) => `<button class="settings-nav-btn ${state.settingsCat === id ? "active" : ""}" data-scat="${id}">${icon(ic)}<span>${title}</span></button>`).join("")}
+        </nav>
+        <div>${body}</div>
+      </div>`;
+
+    el.querySelectorAll("[data-scat]").forEach((b) =>
+      b.addEventListener("click", () => {
+        state.settingsCat = b.dataset.scat;
+        renderSettingsPage(s, el);
+      })
+    );
+    bindSettingsHandlers(el);
+
+    el.querySelector("#st-default-br")?.addEventListener("click", () => post({ type: "set_default_browser" }));
+    el.querySelector("#st-proxy-mode")?.addEventListener("change", (e) => {
+      post({ type: "update_settings", patch: { proxy: { ...(sets.proxy || {}), mode: e.target.value, host: sets.proxy?.host || "", port: sets.proxy?.port || 8080, bypassLocal: true } } });
+    });
+    el.querySelector("#st-proxy-save")?.addEventListener("click", () => {
+      const host = el.querySelector("#st-proxy-host")?.value?.trim() || "";
+      const port = Number(el.querySelector("#st-proxy-port")?.value || 8080);
+      post({ type: "update_settings", patch: { proxy: { ...(sets.proxy || {}), mode: sets.proxy?.mode || "http", host, port, bypassLocal: true } } });
+    });
+    el.querySelector("#st-pick-dl")?.addEventListener("click", () => post({ type: "choose_downloads_folder" }));
+    el.querySelector("#st-pick-sync")?.addEventListener("click", () => post({ type: "choose_sync_folder" }));
+    el.querySelector("#st-sync-now")?.addEventListener("click", () => post({ type: "sync_now" }));
+    el.querySelector("#st-chk-upd")?.addEventListener("click", () => post({ type: "check_updates" }));
+    el.querySelector("#st-arc-preset")?.addEventListener("click", () => post({ type: "apply_arc_preset" }));
+    el.querySelector("#st-undo-arc")?.addEventListener("click", () => post({ type: "undo_arc_preset" }));
+    el.querySelector("#st-open-pw")?.addEventListener("click", () => post({ type: "navigate", input: "search://passwords" }));
+    el.querySelector("#st-add-rss")?.addEventListener("click", () => {
+      openPromptModal({
+        title: "Add Live RSS / Atom Folder",
+        submitLabel: "Add Folder",
+        fields: [
+          { id: "name", label: "Folder Name", value: "Live Folder", placeholder: "Tech News" },
+          { id: "feedUrl", label: "Feed or Site URL", value: "", placeholder: "https://hnrss.org/frontpage" },
+        ],
+        onSubmit: ({ name, feedUrl }) => {
+          if (feedUrl) post({ type: "add_live_folder", name: name || "Live Folder", feedUrl });
+        },
+      });
+    });
+    el.querySelector("#st-open-link-rules")?.addEventListener("click", () => openModal("linkrules"));
+    el.querySelectorAll("[data-edit-space]").forEach((b) =>
+      b.addEventListener("click", () => {
+        state.spacePickerId = b.dataset.editSpace;
+        openModal("spacepicker");
+      })
+    );
+    el.querySelector("#kw-add")?.addEventListener("click", () => {
+      const k = el.querySelector("#kw-key").value;
+      const t = el.querySelector("#kw-tpl").value;
+      if (k && t) post({ type: "add_keyword", keyword: k, template: t });
+    });
+    el.querySelectorAll("[data-rm-kw]").forEach((b) =>
+      b.addEventListener("click", () => post({ type: "remove_keyword", id: b.dataset.rmKw }))
+    );
+    el.querySelectorAll("[data-sc-cmd]").forEach((i) =>
+      i.addEventListener("change", () => post({ type: "set_shortcut", commandId: i.dataset.scCmd, shortcut: i.value }))
+    );
+    el.querySelector("#ai-key-save")?.addEventListener("click", () => {
+      const k = el.querySelector("#ai-key-inp").value.trim();
+      if (k) {
+        post({ type: "save_ai_key", provider: sets.aiProvider, apiKey: k });
+        el.querySelector("#ai-key-inp").value = "";
+      }
+    });
+    el.querySelector("#ai-key-clear")?.addEventListener("click", () => {
+      post({ type: "remove_ai_key", provider: sets.aiProvider });
+    });
+    el.querySelector("#ext-install-btn")?.addEventListener("click", () => {
+      const u = el.querySelector("#ext-store-inp").value;
+      if (u) post({ type: "install_extension_store", urlOrId: u });
+    });
+    el.querySelector("#ext-unpacked-btn")?.addEventListener("click", () => post({ type: "load_unpacked_extension" }));
+    el.querySelectorAll("[data-ext-tog]").forEach((b) =>
+      b.addEventListener("click", () => post({ type: "toggle_extension", id: b.dataset.extTog }))
+    );
+    el.querySelectorAll("[data-ext-rm]").forEach((b) =>
+      b.addEventListener("click", () => post({ type: "remove_extension", id: b.dataset.extRm }))
+    );
+    el.querySelectorAll("[data-revoke-agent]").forEach((b) =>
+      b.addEventListener("click", () => post({ type: "revoke_agent", executablePath: b.dataset.revokeAgent }))
+    );
+  }
+
+  function renderHistoryRows(s, el) {
+    const wrap = el.querySelector("#hist-list-wrap");
+    if (!wrap) return;
+    const q = state.historyQuery.toLowerCase();
+    const list = (s.history || []).filter(
+      (h) => !q || h.title.toLowerCase().includes(q) || h.url.toLowerCase().includes(q)
+    );
+    wrap.innerHTML =
+      list
+        .slice(0, 120)
+        .map(
+          (h) => `<div class="card-row">
+          <div style="min-width:0;flex:1;cursor:pointer" data-h-url="${esc(h.url)}">
+            <div class="card-label" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.title || h.url)}</div>
+            <div class="card-sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.url)} · ${h.count} visits</div>
+          </div>
+          <button class="icon-btn" data-h-del="${esc(h.key)}">${icon("trash")}</button>
+        </div>`
+        )
+        .join("") || `<div class="card-row"><span class="card-sub">No matching browsing history.</span></div>`;
+    wrap.querySelectorAll("[data-h-url]").forEach((r) => (r.onclick = () => post({ type: "navigate", input: r.dataset.hUrl })));
+    wrap.querySelectorAll("[data-h-del]").forEach((b) => (b.onclick = () => post({ type: "history_delete", key: b.dataset.hDel })));
+  }
+
+  function renderHistoryPage(s, el) {
+    if (!el.querySelector("#hist-q")) {
+      el.innerHTML = `<div style="max-width:860px;margin:0 auto">
+        <div class="row" style="justify-content:space-between;margin-bottom:16px">
+          <h2 class="page-title" style="margin:0">History</h2>
+          <div class="row gap-8">
+            <input id="hist-q" class="input" placeholder="Search history…" value="${esc(state.historyQuery)}" />
+            <button class="btn btn-danger" id="hist-clr">Clear History</button>
+          </div>
+        </div>
+        <div class="card-group" id="hist-list-wrap"></div>
+      </div>`;
+      el.querySelector("#hist-q").addEventListener("input", (e) => {
+        state.historyQuery = e.target.value;
+        renderHistoryRows(state.s || s, el);
+      });
+      el.querySelector("#hist-clr").onclick = () => post({ type: "history_clear" });
+    }
+    renderHistoryRows(s, el);
+  }
+
+  function renderBookmarksPage(s, el) {
+    const flat = [];
+    const walk = (n, depth = 0) => {
+      (n.children || []).forEach((c) => {
+        flat.push({ node: c, depth });
+        if (!c.url) walk(c, depth + 1);
+      });
+    };
+    walk(s.bookmarks || { children: [] });
+    el.innerHTML = `<div style="max-width:860px;margin:0 auto">
+      <div class="row" style="justify-content:space-between;margin-bottom:16px">
+        <h2 class="page-title" style="margin:0">Bookmarks</h2>
+        <div class="row gap-8">
+          <button class="btn" id="bm-new-folder">New Folder</button>
+          <button class="btn" id="bm-export">Export HTML…</button>
+        </div>
+      </div>
+      <div class="card-group">
+        ${flat.map(({ node, depth }) => `<div class="card-row" style="padding-left:${16 + depth * 22}px">
+          <div class="row gap-8" style="min-width:0;flex:1;cursor:pointer" ${node.url ? `data-bm-nav="${esc(node.url)}"` : ""}>
+            <span class="addr-icon">${icon(node.url ? "bookmark" : "folder")}</span>
+            <span class="card-label">${esc(node.title)}</span>
+            ${node.url ? `<span class="card-sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(node.url)}</span>` : ""}
+          </div>
+          <button class="icon-btn" data-bm-del="${node.id}">${icon("trash")}</button>
+        </div>`).join("") || `<div class="card-row"><span class="card-sub">No bookmarks yet.</span></div>`}
+      </div>
+    </div>`;
+    el.querySelector("#bm-new-folder").onclick = () => {
+      openPromptModal({
+        title: "New Bookmark Folder",
+        submitLabel: "Create Folder",
+        fields: [{ id: "title", label: "Folder Name", value: "Reading", placeholder: "Folder name…" }],
+        onSubmit: ({ title }) => {
+          if (title) post({ type: "bookmark_add_folder", title });
+        },
+      });
+    };
+    el.querySelector("#bm-export").onclick = () => post({ type: "export_bookmarks" });
+    el.querySelectorAll("[data-bm-nav]").forEach((r) => r.onclick = () => post({ type: "navigate", input: r.dataset.bmNav }));
+    el.querySelectorAll("[data-bm-del]").forEach((b) => b.onclick = () => post({ type: "bookmark_delete", id: b.dataset.bmDel }));
+  }
+
+  function renderDownloadsPage(s, el) {
+    el.innerHTML = `<div style="max-width:860px;margin:0 auto">
+      <div class="row" style="justify-content:space-between;margin-bottom:16px">
+        <h2 class="page-title" style="margin:0">Downloads</h2>
+        <button class="btn" id="dl-clear">Clear Finished</button>
+      </div>
+      <div class="card-group">
+        ${(s.downloads || []).map((d) => `<div class="card-row">
+          <div style="min-width:0;flex:1">
+            <div class="card-label">${esc(d.fileName)}</div>
+            <div class="card-sub">${esc(d.state)} · ${(d.completedBytes / 1024).toFixed(0)} KB ${d.totalBytes ? `/ ${(d.totalBytes / 1024).toFixed(0)} KB` : ""}${d.errorDescription ? ` · ${esc(d.errorDescription)}` : ""}</div>
+            ${arcProgressBarHtml(d.completedBytes, d.totalBytes, d.state)}
+          </div>
+          <div class="row gap-6">
+            <button class="btn" data-dl-open="${d.id}">Open</button>
+            <button class="btn" data-dl-rev="${d.id}">Show in Folder</button>
+          </div>
+        </div>`).join("") || `<div class="card-row"><span class="card-sub">No downloads yet.</span></div>`}
+      </div>
+    </div>`;
+    el.querySelector("#dl-clear").onclick = () => post({ type: "download_clear" });
+    el.querySelectorAll("[data-dl-open]").forEach((b) => b.onclick = () => post({ type: "download_open", id: b.dataset.dlOpen }));
+    el.querySelectorAll("[data-dl-rev]").forEach((b) => b.onclick = () => post({ type: "download_reveal", id: b.dataset.dlRev }));
+  }
+
+  function renderArchivePage(s, el) {
+    el.innerHTML = `<div style="max-width:860px;margin:0 auto">
+      <h2 class="page-title">Archived Tabs (30-Day Rolling Vault)</h2>
+      <div class="card-group">
+        ${(s.archive || []).map((a) => `<div class="card-row">
+          <div style="min-width:0;flex:1"><div class="card-label">${esc(a.title)}</div><div class="card-sub">${esc(a.url)}</div></div>
+          <button class="btn btn-primary" data-arch-res="${a.id}">Restore Tab</button>
+        </div>`).join("") || `<div class="card-row"><span class="card-sub">No archived tabs yet.</span></div>`}
+      </div>
+    </div>`;
+    el.querySelectorAll("[data-arch-res]").forEach((b) => b.onclick = () => post({ type: "restore_archive_tab", id: b.dataset.archRes }));
+  }
+
+  function renderImportingPage(s, el) {
+    const browsers = s.detectedBrowsers || [];
+    if (!state.selectedImportBrowser && browsers.length) {
+      state.selectedImportBrowser = browsers[0].name;
+      state.selectedImportProfile = browsers[0].profiles[0]?.id || null;
+      if (state.selectedImportProfile) {
+        post({ type: "import_preview", browserName: state.selectedImportBrowser, profileId: state.selectedImportProfile });
+      }
+    }
+    const selB = browsers.find((b) => b.name === state.selectedImportBrowser);
+    const pv = s.importPreview;
+    el.innerHTML = `<div style="max-width:860px;margin:0 auto">
+      <h2 class="page-title">Bring Things Over</h2>
+      <div class="card-group">
+        ${browsers.length === 0
+          ? `<div class="card-row"><span class="card-sub">No external browser profiles detected automatically. Use File Import below.</span></div>`
+          : `<div class="card-row">
+              <div><div class="card-label">Source Browser</div></div>
+              <div class="row gap-8">
+                <select id="imp-browser" class="select">
+                  ${browsers.map((b) => `<option value="${esc(b.name)}" ${b.name === state.selectedImportBrowser ? "selected" : ""}>${esc(b.name)}</option>`).join("")}
+                </select>
+                <select id="imp-profile" class="select">
+                  ${(selB?.profiles || []).map((p) => `<option value="${esc(p.id)}" ${p.id === state.selectedImportProfile ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
+                </select>
+              </div>
+            </div>
+            <div class="card-row">
+              <div class="card-sub">${pv ? `Found ${pv.bookmarks} bookmarks, ${pv.history} history entries, ${pv.passwords} passwords, ${pv.spaces} spaces.` : "Calculating preview…"}</div>
+              <button class="btn btn-primary" id="imp-go">Import All</button>
+            </div>`}
+      </div>
+      <div class="card-group">
+        <div class="card-row">
+          <div><div class="card-label">Import from Export File</div><div class="card-sub">Supports HTML bookmarks, Password CSV, Arc Spaces JSON/ZIP, Firefox .jsonlz4</div></div>
+          <button class="btn" id="imp-file">Choose File…</button>
+        </div>
+        <div class="card-row">
+          <div><div class="card-label">Export Spaces & Bookmarks</div><div class="card-sub">Save portable backups of your BrexSearch workspace.</div></div>
+          <div class="row gap-6">
+            <button class="btn" id="exp-sp">Export Spaces JSON</button>
+            <button class="btn" id="exp-bm">Export Bookmarks HTML</button>
+            <button class="btn" id="exp-pw">Export Passwords CSV</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+    el.querySelector("#imp-browser")?.addEventListener("change", (e) => {
+      state.selectedImportBrowser = e.target.value;
+      const b = browsers.find((x) => x.name === state.selectedImportBrowser);
+      state.selectedImportProfile = b?.profiles[0]?.id || null;
+      if (state.selectedImportProfile) post({ type: "import_preview", browserName: state.selectedImportBrowser, profileId: state.selectedImportProfile });
+      renderImportingPage(s, el);
+    });
+    el.querySelector("#imp-profile")?.addEventListener("change", (e) => {
+      state.selectedImportProfile = e.target.value;
+      post({ type: "import_preview", browserName: state.selectedImportBrowser, profileId: state.selectedImportProfile });
+    });
+    el.querySelector("#imp-go")?.addEventListener("click", () =>
+      post({ type: "import_execute", browserName: state.selectedImportBrowser, profileId: state.selectedImportProfile, bookmarks: true, history: true, passwords: true, spaces: true })
+    );
+    el.querySelector("#imp-file").onclick = () => post({ type: "import_file" });
+    el.querySelector("#exp-sp").onclick = () => post({ type: "export_spaces" });
+    el.querySelector("#exp-bm").onclick = () => post({ type: "export_bookmarks" });
+    el.querySelector("#exp-pw").onclick = () => post({ type: "export_passwords" });
+  }
+
+  function renderPasswordsPage(s, el) {
+    const rev = s.revealedCredentials || {};
+    el.innerHTML = `<div style="max-width:860px;margin:0 auto">
+      <div class="row" style="justify-content:space-between;margin-bottom:16px">
+        <h2 class="page-title" style="margin:0">Passwords & Autofill</h2>
+        <button class="btn btn-primary" id="pw-add">Add Password</button>
+      </div>
+      <div class="card-group">
+        ${(s.credentialsSummary || []).map((c) => `<div class="card-row">
+          <div>
+            <div class="card-label">${esc(c.host)}</div>
+            <div class="card-sub">${esc(c.username)} · ${rev[c.id] ? esc(rev[c.id]) : "••••••••••"}</div>
+          </div>
+          <div class="row gap-6">
+            <button class="btn" data-pw-rev="${c.id}">Reveal</button>
+            <button class="btn btn-danger" data-pw-del="${c.id}">Delete</button>
+          </div>
+        </div>`).join("") || `<div class="card-row"><span class="card-sub">No passwords stored yet.</span></div>`}
+      </div>
+    </div>`;
+    el.querySelector("#pw-add").onclick = () => {
+      openPromptModal({
+        title: "Add Credential",
+        submitLabel: "Save Password",
+        fields: [
+          { id: "host", label: "Website Host", value: "", placeholder: "github.com" },
+          { id: "username", label: "Username or Email", value: "", placeholder: "you@example.com" },
+          { id: "password", label: "Password", type: "password", value: "", placeholder: "••••••••" },
+        ],
+        onSubmit: ({ host, username, password }) => {
+          if (host && password) post({ type: "save_credential", host, username, password });
+        },
+      });
+    };
+    el.querySelectorAll("[data-pw-rev]").forEach((b) => b.onclick = () => post({ type: "reveal_credential", id: b.dataset.pwRev }));
+    el.querySelectorAll("[data-pw-del]").forEach((b) => b.onclick = () => post({ type: "delete_credential", id: b.dataset.pwDel }));
+  }
+
+  function renderWhatsNewPage(s, el) {
+    el.innerHTML = `<div style="max-width:740px;margin:0 auto">
+      <h2 class="page-title">What's New in BrexSearch ${esc(s.version)}</h2>
+      <div class="card-group">
+        <div class="card-row"><div><div class="card-label">Pure Native Rust Architecture + Chromium WebView2</div><div class="card-sub">Multi-pane Split View (up to 4 panes), OKLab adaptive Space washes, Live RSS pin folders, Dusk page darkening, Site Veil element hiding, DPAPI encrypted credential vault + Windows Hello unlock, and Authenticode-verified Coding Agent bridge.</div></div></div>
+      </div>
+    </div>`;
+  }
+
+  // Modal & Popover Controllers
+  function openOmnibox(prefill = "") {
+    if (Date.now() - state.lastModalClosedMs < 80 && !prefill) return;
+    document.getElementById("overlay-layer").innerHTML = "";
+    state.modal = "omnibox";
+    state.omniboxQuery = prefill;
+    state.omniboxNavigated = false;
+    state.omniboxIndex = 0;
+    state.omniboxReqId++;
+    post({ type: "omnibox_query", query: prefill, requestId: state.omniboxReqId });
+    renderOverlay();
+  }
+
+  function openModal(name) {
+    document.getElementById("overlay-layer").innerHTML = "";
+    state.contextMenuOpen = false;
+    document.getElementById("context-menu").classList.add("hidden");
+    state.modal = name;
+    renderOverlay();
+  }
+
+  function openPromptModal(config) {
+    state.promptConfig = config;
+    openModal("prompt");
+  }
+
+  function closeAllModals() {
+    if (state.modal === "peek") post({ type: "close_peek" });
+    if (state.modal === "welcome") post({ type: "update_settings", patch: { welcomed: true } });
+    if (state.welcomeTimer) {
+      clearInterval(state.welcomeTimer);
+      state.welcomeTimer = null;
+    }
+    state.modal = null;
+    state.promptConfig = null;
+    state.linkRulesDraft = null;
+    state.contextMenuOpen = false;
+    state.lastModalClosedMs = Date.now();
+    document.getElementById("overlay-layer").innerHTML = "";
+    const prevImg = document.getElementById("modal-preview-bg");
+    if (prevImg) prevImg.removeAttribute("src");
+    document.getElementById("context-menu").classList.add("hidden");
+    renderOverlay();
+  }
+
+  function renderPromptModal(layer) {
+    const cfg = state.promptConfig;
+    if (!cfg) return closeAllModals();
+    const fields = cfg.fields || [];
+    const swatches = cfg.swatches || null;
+    let selectedColor = cfg.defaultColor || (swatches ? swatches[0] : "#6366F1");
+    layer.innerHTML = `<div class="modal-card" style="width:min(400px,92vw)">
+      <div class="row" style="justify-content:space-between;margin-bottom:12px">
+        <strong style="font-size:15px">${esc(cfg.title || "Edit")}</strong>
+        <button type="button" class="icon-btn" id="pr-x">${icon("close")}</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:14px">
+        ${fields
+          .map(
+            (f, i) => `<div>
+            <div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:4px">${esc(f.label)}</div>
+            <input class="input" style="width:100%" data-pr-fld="${esc(f.id)}" type="${esc(f.type || "text")}" value="${esc(f.value || "")}" placeholder="${esc(f.placeholder || "")}" ${i === 0 ? "autofocus" : ""} />
+          </div>`
+          )
+          .join("")}
+        ${
+          swatches
+            ? `<div>
+            <div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:6px">Group Color</div>
+            <div class="row gap-8" style="flex-wrap:wrap">
+              ${swatches.map((hex) => `<button type="button" class="dial-swatch-btn ${hex.toUpperCase() === selectedColor.toUpperCase() ? "active" : ""}" data-pr-swatch="${esc(hex)}" style="background:${esc(hex)};color:${esc(hex)}"></button>`).join("")}
+            </div>
+          </div>`
+            : ""
+        }
+      </div>
+      <div class="row" style="justify-content:flex-end;gap:8px">
+        <button type="button" class="btn" id="pr-cancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="pr-ok">${esc(cfg.submitLabel || "Save")}</button>
+      </div>
+    </div>`;
+
+    const submit = () => {
+      const vals = { colourHex: selectedColor };
+      fields.forEach((f) => {
+        vals[f.id] = layer.querySelector(`[data-pr-fld="${f.id}"]`)?.value?.trim() || "";
+      });
+      closeAllModals();
+      cfg.onSubmit?.(vals);
+    };
+    layer.querySelectorAll("[data-pr-swatch]").forEach((btn) => {
+      btn.onclick = () => {
+        selectedColor = btn.dataset.prSwatch;
+        layer.querySelectorAll("[data-pr-swatch]").forEach((b) => b.classList.toggle("active", b === btn));
+      };
+    });
+    layer.querySelector("#pr-x").onclick = closeAllModals;
+    layer.querySelector("#pr-cancel").onclick = closeAllModals;
+    layer.querySelector("#pr-ok").onclick = submit;
+    const firstInp = layer.querySelector("[data-pr-fld]");
+    if (firstInp) {
+      firstInp.focus();
+      firstInp.select();
+    }
+    layer.querySelectorAll("[data-pr-fld]").forEach((inp) => {
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); submit(); }
+        if (e.key === "Escape") closeAllModals();
+      });
+    });
+    layer.onclick = (e) => { if (e.target === layer) closeAllModals(); };
+  }
+
+  function renderOverlay() {
+    const layer = document.getElementById("overlay-layer");
+    const backdrop = document.getElementById("modal-backdrop");
+    const s = state.s;
+    const active = Boolean(state.modal && s);
+
+    layer.classList.toggle("hidden", !active);
+    backdrop.classList.toggle("hidden", !active);
+
+    if (!active) {
+      layer.innerHTML = "";
+      scheduleGeometrySync();
+      return;
+    }
+
+    if (s.livePreviewDataUrl) {
+      document.getElementById("modal-preview-bg").src = s.livePreviewDataUrl;
+    }
+
+    layer.classList.toggle(
+      "centered",
+      ["switcher", "peek", "welcome", "consent", "quit", "themesdrawer", "linkrules", "workspacehub", "decks", "prompt"].includes(state.modal)
+    );
+
+    if (state.modal === "omnibox") renderOmniboxModal(s, layer);
+    else if (state.modal === "prompt") renderPromptModal(layer);
+    else if (state.modal === "switcher") renderSwitcherModal(s, layer);
+    else if (state.modal === "peek") renderPeekModal(s, layer);
+    else if (state.modal === "spacepicker") renderSpacePickerModal(s, layer);
+    else if (state.modal === "linkrules") renderLinkRulesModal(s, layer);
+    else if (state.modal === "workspacehub") renderWorkspaceHubModal(s, layer);
+    else if (state.modal === "decks") renderDecksModal(s, layer);
+    else if (state.modal === "sitecard") renderSiteCardModal(s, layer);
+    else if (state.modal === "mainmenu") renderMainMenuModal(s, layer);
+    else if (state.modal === "downloads") renderDownloadsModal(s, layer);
+    else if (state.modal === "themesdrawer") renderThemesModal(s, layer);
+    else if (state.modal === "welcome") renderWelcomeModal(s, layer);
+    else if (state.modal === "consent") renderConsentModal(s, layer);
+    else if (state.modal === "quit") renderQuitModal(layer);
+
+    scheduleGeometrySync();
+  }
+
+  function executeOmniboxChoice(idx, shift = false) {
+    const s = state.s;
+    const items = state.omniboxResults || [];
+    const inp = document.getElementById("omni-input");
+    const q = (inp ? inp.value : state.omniboxQuery || "").trim();
+
+    if (!q) {
+      const it = items[idx];
+      if (it?.target) {
+        post({ type: "navigate", input: it.target, shift });
+        closeAllModals();
+      }
+      return;
+    }
+
+    const it = items[idx];
+    // Unless user arrowed down to a specific row or enabled returnTakesTopSuggestion (or used '>command'),
+    // pressing Enter directly executes the web search / direct URL / site prefix cleanly.
+    if (
+      !state.omniboxNavigated &&
+      !s?.settings?.returnTakesTopSuggestion &&
+      !q.startsWith(">") &&
+      it &&
+      it.kind !== "siteSearch" &&
+      it.kind !== "search" &&
+      it.subtitle !== "Open address"
+    ) {
+      post({ type: "navigate", input: q, shift });
+      closeAllModals();
+      return;
+    }
+
+    if (!it) {
+      post({ type: "navigate", input: q, shift });
+      closeAllModals();
+      return;
+    }
+    if (it.kind === "command" && it.commandId) {
+      post({ type: "trigger_command", commandId: it.commandId });
+    } else if ((it.kind === "openTab" || it.kind === "pinnedTab") && it.tabId) {
+      post({ type: "select_tab", tabId: it.tabId });
+    } else {
+      post({ type: "navigate", input: it.target, shift });
+    }
+    closeAllModals();
+  }
+
+  function renderOmniboxList(s, layer) {
+    const listEl = layer.querySelector("#omni-list");
+    if (!listEl) return;
+    const badge = layer.querySelector("#omni-engine-badge");
+    const engName = ENGINE_LABELS[s.settings.searchEngine] || s.settings.searchEngine;
+    if (badge) badge.textContent = engName;
+
+    const items = state.omniboxResults || [];
+    const q = (layer.querySelector("#omni-input")?.value ?? state.omniboxQuery ?? "").trim();
+
+    if (items.length === 0) {
+      listEl.innerHTML = q
+        ? `<div class="omni-item selected" data-omni-go="0">
+             <span class="addr-icon">${icon("search")}</span>
+             <span style="flex:1">Search ${esc(engName)} for "${esc(q)}"</span>
+             <span class="omni-badge">Web Search</span>
+           </div>`
+        : `<div class="omni-item" style="opacity:0.6;cursor:default">
+             <span class="addr-icon">${icon("search")}</span>
+             <span>Type a website, search query, <code>gh repo</code>, or <code>&gt;command</code></span>
+           </div>`;
+      listEl.querySelector("[data-omni-go]")?.addEventListener("click", (e) => {
+        post({ type: "navigate", input: q, shift: e.shiftKey });
+        closeAllModals();
+      });
+      return;
+    }
+
+    listEl.innerHTML = items
+      .slice(0, 12)
+      .map(
+        (it, idx) => `<div class="omni-item ${idx === state.omniboxIndex ? "selected" : ""}" data-omni-idx="${idx}">
+          <span class="addr-icon">${icon(it.kind === "command" ? "settings" : it.kind === "bookmark" ? "bookmark" : it.kind === "openTab" || it.kind === "pinnedTab" ? "layers" : "search")}</span>
+          <div style="min-width:0;flex:1">
+            <div style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.title)}</div>
+            ${it.subtitle ? `<div style="font-size:11px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.subtitle)}</div>` : ""}
+          </div>
+          <span class="omni-badge">${esc(KIND_LABELS[it.kind] || it.kind)}</span>
+        </div>`
+      )
+      .join("");
+
+    listEl.querySelectorAll("[data-omni-idx]").forEach((row) =>
+      row.addEventListener("click", (e) => {
+        state.omniboxNavigated = true;
+        executeOmniboxChoice(Number(row.dataset.omniIdx), e.shiftKey);
+      })
+    );
+    listEl.querySelector(".omni-item.selected")?.scrollIntoView({ block: "nearest" });
+  }
+
+  function renderOmniboxModal(s, layer) {
+    const engName = ENGINE_LABELS[s.settings.searchEngine] || s.settings.searchEngine;
+    if (!layer.querySelector("#omni-card")) {
+      layer.innerHTML = `
+        <div class="omnibox-card" id="omni-card">
+          <div class="omnibox-input-row">
+            <span class="addr-icon">${icon("search")}</span>
+            <input id="omni-input" class="omnibox-input" placeholder="Search ${esc(engName)}, enter URL, gh repo, or >command…" value="${esc(state.omniboxQuery)}" autocomplete="off" />
+            <span class="omni-badge" id="omni-engine-badge">${esc(engName)}</span>
+          </div>
+          <div class="omnibox-results" id="omni-list"></div>
+        </div>`;
+
+      const inp = layer.querySelector("#omni-input");
+      inp.addEventListener("input", () => {
+        state.omniboxQuery = inp.value;
+        state.omniboxNavigated = false;
+        state.omniboxIndex = 0;
+        state.omniboxReqId++;
+        post({ type: "omnibox_query", query: inp.value, requestId: state.omniboxReqId });
+      });
+      inp.addEventListener("keydown", (e) => {
+        const len = (state.omniboxResults || []).length;
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeAllModals();
+        } else if (e.key === "ArrowDown") {
+          e.preventDefault();
+          if (len > 0) {
+            state.omniboxNavigated = true;
+            state.omniboxIndex = Math.min(len - 1, state.omniboxIndex + 1);
+            renderOmniboxList(state.s || s, layer);
+          }
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          if (len > 0) {
+            state.omniboxNavigated = true;
+            state.omniboxIndex = Math.max(0, state.omniboxIndex - 1);
+            renderOmniboxList(state.s || s, layer);
+          }
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          executeOmniboxChoice(state.omniboxIndex, e.shiftKey);
+        }
+      });
+      layer.onclick = (e) => { if (e.target === layer && !IS_LAUNCHER) closeAllModals(); };
+      inp.focus();
+      if (inp.value) inp.select();
+    }
+    renderOmniboxList(s, layer);
+  }
+
+  function renderSwitcherList(s, layer) {
+    const grid = layer.querySelector("#sw-grid");
+    if (!grid) return;
+    const order = new Map((s.recentTabOrder || []).map((id, i) => [id, i]));
+    const sorted = [...s.tabs].sort((a, b) => (order.get(a.id) ?? 999) - (order.get(b.id) ?? 999));
+    const q = state.switcherQuery.toLowerCase();
+    const filtered = sorted.filter((t) => !q || (t.title || t.url).toLowerCase().includes(q));
+    state._switcherFiltered = filtered;
+    if (state.switcherIndex >= filtered.length) state.switcherIndex = Math.max(0, filtered.length - 1);
+    grid.innerHTML = filtered
+      .map(
+        (t, idx) => `<div class="switcher-tile ${t.id === s.activeTabId ? "active" : ""} ${idx === state.switcherIndex ? "selected" : ""}" data-sw-tab="${t.id}" data-sw-idx="${idx}">
+          <button class="switcher-tile-close" data-sw-close="${t.id}" title="Close Tab">${icon("close")}</button>
+          <div class="row gap-6" style="padding-right:18px">${tabGlyphHtml(t)}<strong style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.customName || t.title || "New Tab")}</strong></div>
+          <div style="font-size:11px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.url || "Home")}</div>
+        </div>`
+      )
+      .join("");
+    grid.querySelectorAll("[data-sw-tab]").forEach((tile) => {
+      tile.onclick = (e) => {
+        if (e.target.closest("[data-sw-close]")) {
+          e.stopPropagation();
+          post({ type: "close_tab", tabId: tile.dataset.swTab });
+          return;
+        }
+        post({ type: "select_tab", tabId: tile.dataset.swTab });
+        closeAllModals();
+      };
+    });
+    grid.querySelector(".switcher-tile.selected")?.scrollIntoView({ block: "nearest" });
+  }
+
+  function renderSwitcherModal(s, layer) {
+    if (!layer.querySelector(".switcher-card")) {
+      state.switcherIndex = 0;
+      layer.innerHTML = `
+        <div class="switcher-card">
+          <div class="row gap-8">
+            <span class="addr-icon">${icon("layers")}</span>
+            <input id="sw-inp" class="omnibox-input" placeholder="Filter open tabs…" value="${esc(state.switcherQuery)}" />
+          </div>
+          <div class="switcher-grid" id="sw-grid"></div>
+        </div>`;
+      const inp = layer.querySelector("#sw-inp");
+      inp.oninput = () => {
+        state.switcherQuery = inp.value;
+        state.switcherIndex = 0;
+        renderSwitcherList(state.s || s, layer);
+      };
+      inp.onkeydown = (e) => {
+        const list = state._switcherFiltered || [];
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeAllModals();
+        } else if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+          e.preventDefault();
+          if (list.length > 0) {
+            state.switcherIndex = (state.switcherIndex + 1) % list.length;
+            renderSwitcherList(state.s || s, layer);
+          }
+        } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+          e.preventDefault();
+          if (list.length > 0) {
+            state.switcherIndex = (state.switcherIndex - 1 + list.length) % list.length;
+            renderSwitcherList(state.s || s, layer);
+          }
+        } else if (e.key === "Enter") {
+          const picked = list[state.switcherIndex] || list[0];
+          if (picked) {
+            post({ type: "select_tab", tabId: picked.id });
+            closeAllModals();
+          }
+        }
+      };
+      layer.onclick = (e) => { if (e.target === layer) closeAllModals(); };
+      inp.focus();
+    }
+    renderSwitcherList(s, layer);
+  }
+
+  function renderPeekModal(s, layer) {
+    layer.innerHTML = `
+      <div id="peek-card" style="width:min(940px,80vw);height:min(720px,80vh);border-radius:14px;border:1px solid var(--border-strong);background:var(--surface-elevated);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,0.6)">
+        <div style="height:44px;padding:0 14px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border-subtle)">
+          <span style="font-size:12px;color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.peekUrl || "")}</span>
+          <div class="row gap-6">
+            <button class="btn btn-primary" id="peek-promote">Open in Tab</button>
+            <button class="btn" id="peek-close">Close</button>
+          </div>
+        </div>
+        <div style="flex:1"></div>
+      </div>`;
+    layer.querySelector("#peek-promote").onclick = () => post({ type: "promote_peek" });
+    layer.querySelector("#peek-close").onclick = () => closeAllModals();
+    layer.onclick = (e) => { if (e.target === layer) closeAllModals(); };
+  }
+
+  function renderSpacePickerModal(s, layer) {
+    const sp = s.spaces.find((x) => x.id === (state.spacePickerId || s.activeSpaceId)) || s.spaces[0];
+    const swatches = s.officialSwatches || [];
+    const level = Math.max(0, Math.min(11, Number(sp.contrastLevel ?? 3)));
+    const sbEl = document.getElementById("sidebar");
+    const sbRect = sbEl ? sbEl.getBoundingClientRect() : { right: 232, left: 0, width: 232 };
+    const isRight = s.settings.tabsLayout === "right";
+    const popW = 306;
+    const posStyle =
+      s.settings.tabsLayout === "top" || window.innerWidth < 540
+        ? `left:50%;top:64px;transform:translateX(-50%)`
+        : isRight
+          ? `left:${Math.max(12, sbRect.left - popW - 12)}px;top:64px`
+          : `left:${Math.min(window.innerWidth - popW - 12, Math.max(12, Math.round(sbRect.right + 10)))}px;top:64px`;
+
+    const buildTicks = (lvl, hex) =>
+      Array.from({ length: 12 }, (_, i) => {
+        const ang = ((-135 + (i * 270) / 11) * Math.PI) / 180;
+        const x1 = (76 + 63 * Math.sin(ang)).toFixed(1);
+        const y1 = (76 - 63 * Math.cos(ang)).toFixed(1);
+        const x2 = (76 + 55 * Math.sin(ang)).toFixed(1);
+        const y2 = (76 - 55 * Math.cos(ang)).toFixed(1);
+        const active = i <= lvl;
+        const star =
+          i === 11
+            ? `<text x="${(76 + 69 * Math.sin(ang)).toFixed(1)}" y="${(79 - 69 * Math.cos(ang)).toFixed(1)}" text-anchor="middle" font-size="9" fill="${lvl === 11 ? esc(hex) : "rgba(148,163,184,0.65)"}">★</text>`
+            : "";
+        return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${active ? esc(hex) : "rgba(148,163,184,0.38)"}" stroke-width="${i === 0 || i === 11 || i === 5 ? 2.4 : 1.7}" stroke-linecap="round"/>${star}`;
+      }).join("");
+
+    layer.innerHTML = `
+      <div class="space-popover" id="sp-popover" style="${posStyle}">
+        <div class="swatch-pill-bar">
+          ${swatches.map((sw) => `<button type="button" class="dial-swatch-btn ${sw.hex.toUpperCase() === sp.colourHex.toUpperCase() ? "active" : ""}" style="background:${esc(sw.hex)};color:${esc(sw.hex)}" data-swatch="${esc(sw.hex)}" title="${esc(sw.name)}"></button>`).join("")}
+        </div>
+        <div class="contrast-dial-card" id="sp-dial-card" style="--dial-color:${esc(sp.colourHex)}">
+          <div class="dial-stage" id="sp-dial-stage" title="Drag or scroll dial (0 to 11)">
+            <svg class="dial-ticks-svg" id="sp-dial-ticks" viewBox="0 0 152 152">${buildTicks(level, sp.colourHex)}</svg>
+            <div class="dial-knob" id="sp-dial-knob" style="transform:rotate(${(-135 + (level * 270) / 11).toFixed(1)}deg)">
+              <span class="dial-knob-dot"></span>
+            </div>
+          </div>
+          <div class="dial-readout" id="sp-dial-val">${String(level).padStart(2, "0")}</div>
+        </div>
+        <div class="sp-controls-card">
+          <div class="row" style="justify-content:space-between;margin-bottom:8px">
+            <span style="font-size:12px;font-weight:600;color:var(--text-secondary)">Profiles & Color</span>
+            <button class="icon-btn" id="sp-x" style="width:22px;height:22px">${icon("close")}</button>
+          </div>
+          <div class="sp-tabs-strip" style="margin-bottom:8px">
+            ${s.spaces.map((x) => `<button type="button" class="sp-tab-chip ${x.id === sp.id ? "active" : ""}" data-sp-pick="${x.id}"><span class="space-dot" style="background:${esc(x.colourHex)};width:8px;height:8px"></span><span>${esc(x.name)}</span></button>`).join("")}
+            <button type="button" class="sp-tab-chip" id="sp-new">+ New</button>
+          </div>
+          <div class="row gap-6" style="margin-bottom:8px">
+            <input id="sp-name" class="input" style="flex:1;height:28px;font-size:12px" value="${esc(sp.name)}" placeholder="Profile Name" />
+            <select id="sp-theme" class="select" style="height:28px;font-size:11.5px;max-width:128px" title="Profile Home Theme">
+              <option value="" ${!sp.homeTheme ? "selected" : ""}>Default Theme</option>
+              ${HOME_THEMES.map(([id, nm]) => `<option value="${id}" ${sp.homeTheme === id ? "selected" : ""}>${nm}</option>`).join("")}
+            </select>
+          </div>
+          <div class="row gap-6" style="justify-content:center;flex-wrap:wrap">
+            <button class="btn" style="height:26px;padding:0 9px;font-size:11px" id="sp-toggle-signin">${sp.sharesSignIns ? "Shared Logins" : "Isolated"}</button>
+            <button class="btn" style="height:26px;padding:0 9px;font-size:11px" id="sp-link-rules">${icon("link")}<span>Rules</span></button>
+            <button class="btn" style="height:26px;padding:0 9px;font-size:11px" id="sp-demo" title="Add sample Favorite tiles, Wide Pin row, Pin Folder, and Road Trip group">Demo Sidebar</button>
+            ${s.spaces.length > 1 ? `<button class="btn btn-danger" style="height:26px;padding:0 9px;font-size:11px" id="sp-del">Delete</button>` : ""}
+          </div>
+        </div>
+      </div>`;
+
+    let liveLvl = level;
+    let liveHex = sp.colourHex;
+    const dialStage = layer.querySelector("#sp-dial-stage");
+    const dialCard = layer.querySelector("#sp-dial-card");
+    const ticksSvg = layer.querySelector("#sp-dial-ticks");
+    const knob = layer.querySelector("#sp-dial-knob");
+    const valEl = layer.querySelector("#sp-dial-val");
+
+    const previewVisual = (lvl, hex) => {
+      liveLvl = lvl;
+      liveHex = hex;
+      dialCard.style.setProperty("--dial-color", hex);
+      knob.style.transform = `rotate(${(-135 + (lvl * 270) / 11).toFixed(1)}deg)`;
+      valEl.textContent = String(lvl).padStart(2, "0");
+      ticksSvg.innerHTML = buildTicks(lvl, hex);
+      const rs = document.documentElement.style;
+      rs.setProperty("--wash-a", hex);
+      rs.setProperty("--wash-op", String(Math.min(1, 0.24 + (lvl / 11) * 0.72)));
+    };
+
+    layer.querySelector("#sp-x").onclick = closeAllModals;
+    layer.querySelectorAll("[data-sp-pick]").forEach((b) => {
+      b.onclick = () => {
+        state.spacePickerId = b.dataset.spPick;
+        post({ type: "switch_space", spaceId: b.dataset.spPick });
+      };
+    });
+    layer.querySelector("#sp-new").onclick = () => {
+      openPromptModal({
+        title: "New Profile / Space",
+        submitLabel: "Create Profile",
+        fields: [{ id: "name", label: "Profile Name", value: "Work", placeholder: "Work, Research, Shopping…" }],
+        onSubmit: ({ name }) => {
+          if (name) post({ type: "create_space", name });
+        },
+      });
+    };
+    layer.querySelectorAll("[data-swatch]").forEach((b) => {
+      b.onclick = () => {
+        const hex = b.dataset.swatch;
+        layer.querySelectorAll("[data-swatch]").forEach((x) => x.classList.toggle("active", x === b));
+        previewVisual(liveLvl, hex);
+        post({ type: "update_space", spaceId: sp.id, colourHex: hex, contrastLevel: liveLvl });
+      };
+    });
+
+    let rafId = null;
+    let wheelTimer = null;
+    const calcLevelFromEvt = (ev) => {
+      const rect = dialStage.getBoundingClientRect();
+      const dx = ev.clientX - (rect.left + rect.width / 2);
+      const dy = ev.clientY - (rect.top + rect.height / 2);
+      let deg = (Math.atan2(dx, -dy) * 180) / Math.PI;
+      deg = Math.max(-135, Math.min(135, deg));
+      return Math.max(0, Math.min(11, Math.round(((deg + 135) * 11) / 270)));
+    };
+    dialStage.onmousedown = (ev) => {
+      ev.preventDefault();
+      const applyEvt = (e) => {
+        const next = calcLevelFromEvt(e);
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => previewVisual(next, liveHex));
+      };
+      applyEvt(ev);
+      const up = () => {
+        window.removeEventListener("mousemove", applyEvt);
+        window.removeEventListener("mouseup", up);
+        post({ type: "update_space", spaceId: sp.id, contrastLevel: liveLvl });
+      };
+      window.addEventListener("mousemove", applyEvt);
+      window.addEventListener("mouseup", up);
+    };
+    dialStage.onwheel = (ev) => {
+      ev.preventDefault();
+      const next = Math.max(0, Math.min(11, liveLvl + (ev.deltaY < 0 ? 1 : -1)));
+      if (next !== liveLvl) {
+        previewVisual(next, liveHex);
+        clearTimeout(wheelTimer);
+        wheelTimer = setTimeout(() => post({ type: "update_space", spaceId: sp.id, contrastLevel: liveLvl }), 140);
+      }
+    };
+
+    layer.querySelector("#sp-name").onchange = (e) => post({ type: "update_space", spaceId: sp.id, name: e.target.value });
+    layer.querySelector("#sp-theme").onchange = (e) =>
+      post({ type: "update_space", spaceId: sp.id, homeTheme: e.target.value || null });
+    layer.querySelector("#sp-toggle-signin").onclick = () =>
+      post({ type: "update_space", spaceId: sp.id, sharesSignIns: !sp.sharesSignIns });
+    layer.querySelector("#sp-link-rules").onclick = () => openModal("linkrules");
+    layer.querySelector("#sp-demo").onclick = () => {
+      post({ type: "load_demo_workspace" });
+      closeAllModals();
+    };
+    layer.querySelector("#sp-del")?.addEventListener("click", () => {
+      post({ type: "delete_space", spaceId: sp.id });
+      closeAllModals();
+    });
+    layer.onclick = (e) => { if (e.target === layer) closeAllModals(); };
+  }
+
+  function renderWorkspaceHubModal(s, layer) {
+    const meetings = (s.meetings || []).filter((m) => m.spaceId === s.activeSpaceId);
+    const presets = (s.splitPresets || []).filter((p) => p.spaceId === s.activeSpaceId);
+    layer.innerHTML = `<div class="modal-card" style="width:min(580px,94vw);max-height:84vh;overflow:auto">
+      <div class="row" style="justify-content:space-between;margin-bottom:12px">
+        <div>
+          <strong style="font-size:16px">Better Meetings & Split Layouts</strong>
+          <div class="card-sub">Open calls side-by-side with agendas & save recurring 1:1 split layouts</div>
+        </div>
+        <button class="icon-btn" id="hub-x">${icon("close")}</button>
+      </div>
+      <div class="card-group" style="margin-bottom:14px">
+        <div class="card-row card-row-stack">
+          <div class="card-label">Schedule Meeting Split</div>
+          <div class="row gap-6" style="flex-wrap:wrap">
+            <input id="mt-title" class="input" style="flex:1;min-width:140px" placeholder="Title (e.g. 1:1 Design Sync)" />
+            <input id="mt-mins" class="input" style="width:76px" type="number" min="1" value="10" title="Starts in minutes" />
+          </div>
+          <div class="row gap-6" style="flex-wrap:wrap">
+            <input id="mt-call" class="input" style="flex:1;min-width:160px" value="https://meet.google.com/" placeholder="Call URL" />
+            <input id="mt-notes" class="input" style="flex:1;min-width:160px" value="https://docs.google.com/" placeholder="Agenda / Doc URL" />
+            <button type="button" class="btn btn-primary" id="mt-add">Add</button>
+          </div>
+        </div>
+        ${meetings.map((m) => {
+          const mins = Math.round((new Date(m.startUtc).getTime() - Date.now()) / 60000);
+          return `<div class="card-row">
+            <div><div class="card-label">${esc(m.title)}</div><div class="card-sub">${mins <= 0 ? "Starting now" : `In ${mins} min`} · Call + Notes split</div></div>
+            <div class="row gap-6">
+              <button class="btn btn-primary" data-mt-open="${m.id}">Open Split</button>
+              <button class="icon-btn" data-mt-rm="${m.id}">${icon("trash")}</button>
+            </div>
+          </div>`;
+        }).join("")}
+      </div>
+      <div class="card-group">
+        <div class="card-row">
+          <div><div class="card-label">Saved Split Presets</div><div class="card-sub">One-click recurring multi-pane setups</div></div>
+          <div class="row gap-6">
+            <input id="sp-preset-name" class="input" style="width:150px" placeholder="Preset name…" />
+            <button class="btn btn-primary" id="sp-preset-save">Save Current</button>
+          </div>
+        </div>
+        ${presets.length === 0
+          ? `<div class="card-row"><span class="card-sub">No saved split layouts yet. Open tabs or split panes and click "Save Current".</span></div>`
+          : presets.map((pr) => `<div class="card-row">
+              <div><div class="card-label">${esc(pr.name)}</div><div class="card-sub">${pr.urls.map((u) => hostOf(u) || u).join("  |  ")}</div></div>
+              <div class="row gap-6">
+                <button class="btn" data-pr-open="${pr.id}">Launch</button>
+                <button class="icon-btn" data-pr-rm="${pr.id}">${icon("trash")}</button>
+              </div>
+            </div>`).join("")}
+      </div>
+    </div>`;
+    layer.querySelector("#hub-x").onclick = closeAllModals;
+    layer.querySelector("#mt-add").onclick = () => {
+      post({
+        type: "add_meeting",
+        title: layer.querySelector("#mt-title").value,
+        minutesFromNow: Number(layer.querySelector("#mt-mins").value || 10),
+        callUrl: layer.querySelector("#mt-call").value,
+        notesUrl: layer.querySelector("#mt-notes").value,
+      });
+    };
+    layer.querySelectorAll("[data-mt-open]").forEach((b) => {
+      b.onclick = () => { post({ type: "open_meeting_split", meetingId: b.dataset.mtOpen }); closeAllModals(); };
+    });
+    layer.querySelectorAll("[data-mt-rm]").forEach((b) => {
+      b.onclick = () => post({ type: "remove_meeting", meetingId: b.dataset.mtRm });
+    });
+    layer.querySelector("#sp-preset-save").onclick = () => {
+      post({ type: "save_split_preset", name: layer.querySelector("#sp-preset-name").value || "Focus Split" });
+    };
+    layer.querySelectorAll("[data-pr-open]").forEach((b) => {
+      b.onclick = () => { post({ type: "open_split_preset", presetId: b.dataset.prOpen }); closeAllModals(); };
+    });
+    layer.querySelectorAll("[data-pr-rm]").forEach((b) => {
+      b.onclick = () => post({ type: "remove_split_preset", presetId: b.dataset.prRm });
+    });
+    layer.onclick = (e) => { if (e.target === layer) closeAllModals(); };
+  }
+
+  function renderDecksModal(s, layer) {
+    const decks = (s.decks || []).filter((d) => d.spaceId === s.activeSpaceId);
+    const activeDeck = decks.find((d) => d.id === state.activeDeckId) || decks[0] || null;
+    const slides = activeDeck?.slides || [];
+    const sIdx = Math.max(0, Math.min(slides.length - 1, state.deckSlideIdx || 0));
+    const slide = slides[sIdx] || null;
+
+    layer.innerHTML = `<div class="modal-card" style="width:min(660px,94vw)">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <div>
+          <strong style="font-size:16px">Decks Studio</strong>
+          <div class="card-sub">Synthesize scattered workspace tabs into presentable slides</div>
+        </div>
+        <button class="icon-btn" id="dk-x">${icon("close")}</button>
+      </div>
+      <div class="row gap-6" style="margin-bottom:10px">
+        <input id="dk-topic" class="input" style="flex:1" placeholder="Topic (e.g. Q2 Product Launch Plan)…" />
+        <button class="btn btn-primary" id="dk-gen">Create Deck</button>
+      </div>
+      ${decks.length > 0 ? `<div class="sp-tabs-strip">${decks.map((d) => `<button type="button" class="sp-tab-chip ${activeDeck?.id === d.id ? "active" : ""}" data-dk-sel="${d.id}">${esc(d.title)}</button>`).join("")}</div>` : ""}
+      ${slide
+        ? `<div class="deck-slide-canvas" style="background:linear-gradient(145deg,color-mix(in srgb,${esc(activeDeck.accentHex)} 28%,#0f172a),#0b0e17)">
+            <div>
+              <div class="card-sub" style="margin-bottom:6px">${esc(activeDeck.subtitle)} · Slide ${sIdx + 1} / ${slides.length}</div>
+              <h3>${esc(slide.title)}</h3>
+              <ul>${slide.bullets.map((b) => `<li>${esc(b)}</li>`).join("")}</ul>
+            </div>
+            <div class="card-sub" style="margin-top:16px;opacity:0.8">Presenter Note: ${esc(slide.note)}</div>
+          </div>
+          <div class="row" style="justify-content:space-between">
+            <div class="row gap-6">
+              <button class="btn" id="dk-prev" ${sIdx <= 0 ? "disabled" : ""}>← Previous</button>
+              <button class="btn" id="dk-next" ${sIdx >= slides.length - 1 ? "disabled" : ""}>Next →</button>
+            </div>
+            <div class="row gap-6">
+              <button class="btn" id="dk-copy">Copy Markdown</button>
+              <button class="btn btn-danger" id="dk-del">Delete</button>
+            </div>
+          </div>`
+        : `<div class="card-sub" style="padding:26px;text-align:center">Enter a topic or click "Create Deck" to turn open workspace tabs into clean slides.</div>`}
+    </div>`;
+
+    layer.querySelector("#dk-x").onclick = closeAllModals;
+    layer.querySelector("#dk-gen").onclick = () => {
+      state.deckSlideIdx = 0;
+      post({ type: "generate_deck", topic: layer.querySelector("#dk-topic").value });
+    };
+    layer.querySelectorAll("[data-dk-sel]").forEach((b) => {
+      b.onclick = () => { state.activeDeckId = b.dataset.dkSel; state.deckSlideIdx = 0; renderDecksModal(s, layer); };
+    });
+    layer.querySelector("#dk-prev")?.addEventListener("click", () => { state.deckSlideIdx = Math.max(0, sIdx - 1); renderDecksModal(s, layer); });
+    layer.querySelector("#dk-next")?.addEventListener("click", () => { state.deckSlideIdx = Math.min(slides.length - 1, sIdx + 1); renderDecksModal(s, layer); });
+    layer.querySelector("#dk-copy")?.addEventListener("click", () => {
+      const md = `# ${activeDeck.title}\n\n` + slides.map((sl, i) => `## ${i + 1}. ${sl.title}\n` + sl.bullets.map((x) => `- ${x}`).join("\n")).join("\n\n");
+      navigator.clipboard?.writeText(md).catch(() => {});
+    });
+    layer.querySelector("#dk-del")?.addEventListener("click", () => post({ type: "delete_deck", deckId: activeDeck.id }));
+    layer.onclick = (e) => { if (e.target === layer) closeAllModals(); };
+  }
+
+  function renderLinkRulesModal(s, layer) {
+    if (!state.linkRulesDraft) {
+      const existing = s.settings.spaceLinkRoutes || [];
+      state.linkRulesDraft = existing.length
+        ? existing.map((r) => ({ site: r.site || "", matchMode: r.matchMode || "contains", spaceId: r.spaceId || s.activeSpaceId }))
+        : [{ site: "github", matchMode: "contains", spaceId: s.spaces?.[s.spaces.length - 1]?.id || s.activeSpaceId }];
+    }
+    const rules = state.linkRulesDraft;
+    const spaces = s.spaces || [];
+
+    layer.innerHTML = `<div class="modal-card linkrules-card">
+      <div class="row" style="justify-content:space-between">
+        <div>
+          <strong style="font-size:16px">Link Rules</strong>
+          <div class="card-sub">Send every matching domain automatically to the right Space</div>
+        </div>
+        <button type="button" class="btn" id="lr-add">${icon("plus")}<span>Add Rule</span></button>
+      </div>
+      <div class="linkrules-list">
+        ${rules.length === 0
+          ? `<div class="card-sub" style="padding:18px;text-align:center">No link rules yet. Click "+ Add Rule" to create one.</div>`
+          : rules
+              .map(
+                (r, i) => `
+          <div class="lr-row" data-lr-idx="${i}">
+            <div class="lr-line">
+              <span class="lr-lbl">${icon("link")}<span>Domain</span></span>
+              <select class="select" data-lr-mode="${i}">
+                <option value="contains" ${r.matchMode === "contains" ? "selected" : ""}>contains</option>
+                <option value="equals" ${r.matchMode === "equals" ? "selected" : ""}>equals</option>
+                <option value="startsWith" ${r.matchMode === "startsWith" ? "selected" : ""}>starts with</option>
+                <option value="endsWith" ${r.matchMode === "endsWith" ? "selected" : ""}>ends with</option>
+              </select>
+              <input class="input" style="flex:1" data-lr-site="${i}" value="${esc(r.site)}" placeholder="e.g. github or youtube.com" />
+              <button type="button" class="icon-btn" data-lr-rm="${i}" title="Remove rule">${icon("close")}</button>
+            </div>
+            <div class="lr-line">
+              <span class="lr-lbl" style="padding-left:6px">Open in</span>
+              <select class="select" style="flex:1" data-lr-sp="${i}">
+                ${spaces.map((sp) => `<option value="${sp.id}" ${sp.id === r.spaceId ? "selected" : ""}>● ${esc(sp.name)}</option>`).join("")}
+              </select>
+            </div>
+          </div>`
+              )
+              .join("")}
+      </div>
+      <div class="row" style="justify-content:flex-end;gap:8px">
+        <button type="button" class="btn" id="lr-cancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="lr-save">Save</button>
+      </div>
+    </div>`;
+
+    layer.querySelector("#lr-add").onclick = () => {
+      rules.push({ site: "", matchMode: "contains", spaceId: spaces[0]?.id || s.activeSpaceId });
+      renderLinkRulesModal(s, layer);
+    };
+    layer.querySelectorAll("[data-lr-mode]").forEach((sel) => {
+      sel.onchange = () => { rules[Number(sel.dataset.lrMode)].matchMode = sel.value; };
+    });
+    layer.querySelectorAll("[data-lr-site]").forEach((inp) => {
+      inp.oninput = () => { rules[Number(inp.dataset.lrSite)].site = inp.value; };
+    });
+    layer.querySelectorAll("[data-lr-sp]").forEach((sel) => {
+      sel.onchange = () => { rules[Number(sel.dataset.lrSp)].spaceId = sel.value; };
+    });
+    layer.querySelectorAll("[data-lr-rm]").forEach((btn) => {
+      btn.onclick = () => {
+        rules.splice(Number(btn.dataset.lrRm), 1);
+        renderLinkRulesModal(s, layer);
+      };
+    });
+    layer.querySelector("#lr-cancel").onclick = closeAllModals;
+    layer.querySelector("#lr-save").onclick = () => {
+      post({ type: "save_link_rules", rules });
+      closeAllModals();
+    };
+    layer.onclick = (e) => { if (e.target === layer) closeAllModals(); };
+  }
+
+  function renderSiteCardModal(s, layer) {
+    const activeTab = s.tabs.find((t) => t.id === s.activeTabId);
+    const host = hostOf(activeTab?.url) || "Current Page";
+    const shieldOff = (s.settings.shieldDisabledHosts || []).some((h) => h.toLowerCase() === host.toLowerCase());
+    const duskOff = (s.settings.duskDisabledHosts || []).some((h) => h.toLowerCase() === host.toLowerCase());
+    layer.innerHTML = `
+      <div class="modal-card">
+        <div class="row" style="justify-content:space-between;margin-bottom:12px">
+          <div class="row gap-8">${icon("shield")}<strong>${esc(host)}</strong></div>
+          <button class="icon-btn" id="sc-x">${icon("close")}</button>
+        </div>
+        <div class="card-group" style="margin:0">
+          <div class="card-row"><div><div class="card-label">Shield Tracker Blocker</div></div><button class="toggle ${s.settings.shieldEnabled && !shieldOff ? "on" : ""}" id="sc-shield"></button></div>
+          <div class="card-row"><div><div class="card-label">Dusk Darkening for Site</div></div><button class="toggle ${!duskOff ? "on" : ""}" id="sc-dusk"></button></div>
+          <div class="card-row"><div><div class="card-label">Hide Page Elements (Site Veil)</div></div><button class="btn" id="sc-veil">${s.curtainActive ? "Finish Picking" : "Pick Element…"}</button></div>
+          <div class="card-row"><div><div class="card-label">Developer Tools</div></div><button class="btn" id="sc-dev">Open Inspector (F12)</button></div>
+        </div>
+      </div>`;
+    layer.querySelector("#sc-x").onclick = closeAllModals;
+    layer.querySelector("#sc-shield").onclick = () => post({ type: "toggle_shield_host", host });
+    layer.querySelector("#sc-dusk").onclick = () => post({ type: "toggle_dusk_host", host });
+    layer.querySelector("#sc-veil").onclick = () => { post({ type: "toggle_curtain" }); closeAllModals(); };
+    layer.querySelector("#sc-dev").onclick = () => { post({ type: "trigger_command", commandId: "view.inspector" }); closeAllModals(); };
+    layer.onclick = (e) => { if (e.target === layer) closeAllModals(); };
+  }
+
+  function renderMainMenuModal(s, layer) {
+    const entries = [
+      ["New Tab", "Ctrl+T", "file.newTab", "plus"],
+      ["New Private Tab", "Ctrl+Shift+N", "file.newPrivateTab", "private"],
+      ["Split Current Page", "Ctrl+Alt+N", "tabs.split", "split"],
+      ["Reopen Closed Tab", "Ctrl+Shift+T", "file.reopen", "reload"],
+      ["Find on Page…", "Ctrl+F", "edit.find", "search"],
+      ["Reading Mode", "Ctrl+Shift+E", "view.reader", "reader"],
+      ["Float Video", "Ctrl+Shift+P", "view.float", "pip"],
+      ["History", "", "__nav:search://history", "history"],
+      ["Bookmarks", "", "__nav:search://bookmarks", "bookmark"],
+      ["Downloads", "", "__nav:search://downloads", "downloads"],
+      ["Archived Tabs", "", "__nav:search://archive", "archive"],
+      ["Passwords", "", "__nav:search://passwords", "key"],
+      ["Bring Things Over…", "", "__nav:search://importing", "importIcon"],
+      ["Export as PDF…", "", "file.exportPDF", "link"],
+      ["What's New…", "", "about.notes", "ai"],
+      ["Load Demo Sidebar Items", "", "__msg:load_demo_workspace", "folder"],
+      ["Meetings & Split Presets…", "", "__modal:workspacehub", "split"],
+      ["Decks Studio…", "", "__modal:decks", "reader"],
+      ["Link Rules…", "", "__modal:linkrules", "link"],
+      ["Settings…", "Ctrl+,", "app.settings", "settings"],
+    ];
+    layer.innerHTML = `<div class="modal-card" style="width:290px;padding:8px">
+      ${entries.map(([lbl, sc, act, ic]) => `<button class="ctx-item" data-menu-act="${act}">${icon(ic)}<span style="flex:1">${lbl}</span><span style="font-size:11px;color:var(--text-muted)">${sc}</span></button>`).join("")}
+    </div>`;
+    layer.querySelectorAll("[data-menu-act]").forEach((b) =>
+      b.onclick = () => {
+        const a = b.dataset.menuAct;
+        if (a.startsWith("__nav:")) {
+          post({ type: "navigate", input: a.slice(6), newTab: true });
+          closeAllModals();
+        } else if (a.startsWith("__msg:")) {
+          post({ type: a.slice(6) });
+          closeAllModals();
+        } else if (a.startsWith("__modal:")) {
+          openModal(a.slice(8));
+        } else {
+          post({ type: "trigger_command", commandId: a });
+          closeAllModals();
+        }
+      }
+    );
+    layer.onclick = (e) => { if (e.target === layer) closeAllModals(); };
+  }
+
+  function renderDownloadsModal(s, layer) {
+    layer.innerHTML = `<div class="modal-card">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <strong>Downloads</strong>
+        <div class="row gap-6">
+          <button class="btn" id="dlp-all">View All</button>
+          <button class="icon-btn" id="dlp-x">${icon("close")}</button>
+        </div>
+      </div>
+      <div class="card-group" style="margin:0">
+        ${(s.downloads || []).slice(0, 8).map((d) => `<div class="card-row"><div style="min-width:0;flex:1"><div class="card-label">${esc(d.fileName)}</div><div class="card-sub">${esc(d.state)}${d.totalBytes ? ` · ${Math.min(100, Math.round((d.completedBytes / d.totalBytes) * 100))}%` : ""}</div>${arcProgressBarHtml(d.completedBytes, d.totalBytes, d.state)}</div><button class="btn" data-dlp-open="${d.id}">Open</button></div>`).join("") || `<div class="card-row"><span class="card-sub">No recent downloads.</span></div>`}
+      </div>
+    </div>`;
+    layer.querySelector("#dlp-x").onclick = closeAllModals;
+    layer.querySelector("#dlp-all").onclick = () => { post({ type: "navigate", input: "search://downloads", newTab: true }); closeAllModals(); };
+    layer.querySelectorAll("[data-dlp-open]").forEach((b) => b.onclick = () => post({ type: "download_open", id: b.dataset.dlpOpen }));
+    layer.onclick = (e) => { if (e.target === layer) closeAllModals(); };
+  }
+
+  function renderThemesModal(s, layer) {
+    const sets = s.settings;
+    let extraControls = "";
+    if (sets.homeTheme === "gradient") {
+      extraControls = `
+        <div style="margin-bottom:8px">
+          <div class="card-sub" style="margin-bottom:4px">Gradient Preset</div>
+          <div class="theme-swatch-row">
+            ${HOME_GRADIENTS.map(([id, nm, pair]) => `<button type="button" class="theme-swatch-dot ${sets.homeGradientPreset === id ? "active" : ""}" data-grad-pick="${id}" title="${nm}" style="background:linear-gradient(135deg,${pair[0]},${pair[1]})"></button>`).join("")}
+          </div>
+        </div>`;
+    } else if (sets.homeTheme === "solid") {
+      extraControls = `
+        <div style="margin-bottom:8px">
+          <div class="card-sub" style="margin-bottom:4px">Solid Colour</div>
+          <div class="theme-swatch-row">
+            ${HOME_SOLID_SWATCHES.map((hex) => `<button type="button" class="theme-swatch-dot ${(sets.homeSolidHex || "#1E293B").toUpperCase() === hex ? "active" : ""}" data-solid-pick="${hex}" title="${hex}" style="background:${hex}"></button>`).join("")}
+            <input type="color" id="th-solid-custom" value="${esc(sets.homeSolidHex || "#1E293B")}" style="width:28px;height:24px;border:none;background:transparent;cursor:pointer" title="Custom Color" />
+          </div>
+        </div>`;
+    } else if (sets.homeTheme === "stickers") {
+      const packs = [["space", "Space"], ["ocean", "Ocean"], ["jungle", "Jungle"], ["music", "Music"], ["retroTech", "Retro"], ["search", "Search"]];
+      extraControls = `
+        <div style="margin-bottom:8px">
+          <div class="card-sub" style="margin-bottom:4px">Sticker Pack</div>
+          <div class="theme-swatch-row">
+            ${packs.map(([id, nm]) => `<button type="button" class="btn ${(sets.homeStickerPack || "space") === id ? "btn-primary" : ""}" data-pack-pick="${id}">${nm}</button>`).join("")}
+          </div>
+        </div>`;
+    }
+
+    layer.innerHTML = `<div class="modal-card theme-drawer-card">
+      <div class="row" style="justify-content:space-between;margin-bottom:12px">
+        <div>
+          <strong style="font-size:15px">Home Theme</strong>
+          <div class="card-sub">${HOME_THEMES.length} atmospheric scenes, meshes, gradients & surfaces</div>
+        </div>
+        <button class="icon-btn" id="th-x">${icon("close")}</button>
+      </div>
+      <div class="theme-gallery">
+        ${HOME_THEMES.map(([id, nm]) => `
+          <button type="button" class="theme-card ${sets.homeTheme === id ? "active" : ""}" data-th-pick="${id}">
+            <div class="theme-thumb">${buildHomeBackdropHtml(sets, id, 0.92)}</div>
+            <span class="theme-card-name">${nm}</span>
+          </button>`).join("")}
+      </div>
+      ${extraControls}
+      <div class="card-row" style="padding:8px 0 0;border:none">
+        <span style="font-size:12.5px;color:var(--text-secondary)">Intensity</span>
+        <input id="th-int" class="appearance-slider" type="range" min="0.1" max="1.0" step="0.02" value="${sets.homeIntensity ?? 0.65}" />
+      </div>
+    </div>`;
+    layer.querySelector("#th-x").onclick = closeAllModals;
+    layer.querySelectorAll("[data-th-pick]").forEach((b) =>
+      b.onclick = () => post({ type: "update_settings", patch: { homeTheme: b.dataset.thPick } })
+    );
+    layer.querySelectorAll("[data-grad-pick]").forEach((b) =>
+      b.onclick = () => post({ type: "update_settings", patch: { homeGradientPreset: b.dataset.gradPick } })
+    );
+    layer.querySelectorAll("[data-solid-pick]").forEach((b) =>
+      b.onclick = () => post({ type: "update_settings", patch: { homeSolidHex: b.dataset.solidPick } })
+    );
+    layer.querySelector("#th-solid-custom")?.addEventListener("change", (e) =>
+      post({ type: "update_settings", patch: { homeSolidHex: e.target.value } })
+    );
+    layer.querySelectorAll("[data-pack-pick]").forEach((b) =>
+      b.onclick = () => post({ type: "update_settings", patch: { homeStickerPack: b.dataset.packPick } })
+    );
+    const intInp = layer.querySelector("#th-int");
+    intInp.oninput = (e) => {
+      const bg = document.querySelector("#home-view .home-backdrop-svg");
+      if (bg) bg.style.opacity = e.target.value;
+    };
+    intInp.onchange = (e) => {
+      post({ type: "update_settings", patch: { homeIntensity: Number(e.target.value) } });
+    };
+    layer.onclick = (e) => { if (e.target === layer) closeAllModals(); };
+  }
+
+  function renderWelcomeModal(s, layer) {
+    const sets = s.settings;
+    const isLight = document.documentElement.dataset.look === "light";
+    const statusMessages = [
+      "Tailoring your workspace",
+      "Optimizing native Win32 performance",
+      "Loading Spaces & Shield defaults",
+      "Ready for focused browsing",
+    ];
+    let msgIdx = state.welcomeMsgIdx || 0;
+    if (state.welcomeTimer) {
+      clearInterval(state.welcomeTimer);
+      state.welcomeTimer = null;
+    }
+    layer.innerHTML = `<div class="modal-card" style="width:min(480px,92vw);border-radius:14px">
+      <div class="welcome-stack">
+        <div class="welcome-squircle" style="color:var(--text-primary)">${LOGOMARK_SVG.replace("<svg ", '<svg style="width:54px;height:25px" ')}</div>
+        <h2 style="font:700 24px/1.15 var(--font-ui);letter-spacing:-0.02em">Time for a calmer web.</h2>
+        <div class="welcome-status-pill" id="wel-status">${esc(statusMessages[msgIdx])}</div>
+        <div style="width:min(256px,82%);margin:4px 0 8px">
+          <div class="arc-progress-track"><div class="arc-progress-fill" id="wel-prog" style="width:100%"></div></div>
+        </div>
+        <p style="font-size:12.5px;color:var(--text-secondary);max-width:390px;line-height:1.5">
+          BrexSearch brings Spaces, Split Panes, Shield privacy, and bring-your-own AI to a fast native Rust shell on Windows.
+        </p>
+        <div class="welcome-look-row">
+          <button class="btn ${!isLight ? "btn-primary" : ""}" id="wel-look-dark" style="justify-content:center">Midnight Dark</button>
+          <button class="btn ${isLight ? "btn-primary" : ""}" id="wel-look-light" style="justify-content:center">GhostWhite Light</button>
+        </div>
+        <div class="row gap-6" style="flex-wrap:wrap;justify-content:center;margin:2px 0 6px">
+          <button class="btn" id="wel-import">Import Browsers…</button>
+          <button class="btn" id="wel-arc">Arc Sidebar Preset</button>
+          <button class="btn" id="wel-default">Set Default Browser</button>
+        </div>
+        <div class="row" style="width:100%;justify-content:flex-end;margin-top:4px">
+          <button class="btn btn-primary" id="wel-start" style="height:34px;padding:0 18px">Start Browsing</button>
+        </div>
+      </div>
+    </div>`;
+    state.welcomeTimer = setInterval(() => {
+      const el = layer.querySelector("#wel-status");
+      if (!el) {
+        clearInterval(state.welcomeTimer);
+        state.welcomeTimer = null;
+        return;
+      }
+      msgIdx = (msgIdx + 1) % statusMessages.length;
+      state.welcomeMsgIdx = msgIdx;
+      el.textContent = statusMessages[msgIdx];
+    }, 2200);
+    layer.querySelector("#wel-look-dark").onclick = () => post({ type: "update_settings", patch: { look: "dark" } });
+    layer.querySelector("#wel-look-light").onclick = () => post({ type: "update_settings", patch: { look: "light" } });
+    layer.querySelector("#wel-import").onclick = () => {
+      post({ type: "update_settings", patch: { welcomed: true } });
+      post({ type: "navigate", input: "search://importing" });
+      closeAllModals();
+    };
+    layer.querySelector("#wel-arc").onclick = () => {
+      post({ type: "apply_arc_preset" });
+      const el = layer.querySelector("#wel-status");
+      if (el) el.textContent = "Applied Arc sidebar & compact controls";
+    };
+    layer.querySelector("#wel-default").onclick = () => post({ type: "set_default_browser" });
+    layer.querySelector("#wel-start").onclick = () => {
+      post({ type: "update_settings", patch: { welcomed: true } });
+      closeAllModals();
+    };
+    layer.onclick = (e) => {
+      if (e.target === layer) closeAllModals();
+    };
+  }
+
+  function renderConsentModal(s, layer) {
+    const q = s.consentQueue?.[0];
+    if (!q) { closeAllModals(); return; }
+    layer.innerHTML = `<div class="modal-card">
+      <h3 style="margin-bottom:8px">Coding Agent Connection Request</h3>
+      <p style="color:var(--text-secondary);margin-bottom:10px"><strong>${esc(q.clientName)}</strong> (${esc(q.verificationStatus)}) wants to control BrexSearch.</p>
+      <div style="font-size:11px;color:var(--text-muted);margin-bottom:12px;word-break:break-all">${esc(q.executablePath)}</div>
+      <label class="row gap-6" style="margin-bottom:14px"><input type="checkbox" id="c-see-tabs" /><span>Allow agent to list my existing open tabs</span></label>
+      <div class="row gap-8" style="justify-content:flex-end">
+        <button class="btn btn-danger" id="c-deny">Deny</button>
+        <button class="btn" id="c-once">Allow Once</button>
+        <button class="btn btn-primary" id="c-always">Always Allow</button>
+      </div>
+    </div>`;
+    const send = (decision) => {
+      const canSeeOpenTabs = Boolean(layer.querySelector("#c-see-tabs").checked);
+      post({ type: "respond_agent_consent", requestId: q.requestId, decision, canSeeOpenTabs });
+      closeAllModals();
+    };
+    layer.querySelector("#c-deny").onclick = () => send("deny");
+    layer.querySelector("#c-once").onclick = () => send("once");
+    layer.querySelector("#c-always").onclick = () => send("always");
+  }
+
+  function renderQuitModal(layer) {
+    layer.innerHTML = `<div class="modal-card" style="width:380px;border-radius:12px">
+      <h3 style="margin-bottom:8px">Sure you want to quit BrexSearch?</h3>
+      <p style="color:var(--text-secondary);margin-bottom:16px">All open Spaces, tabs, and session state are saved automatically for next launch.</p>
+      <div class="row gap-8" style="justify-content:flex-end">
+        <button class="btn" id="q-cancel">Nevermind</button>
+        <button class="btn btn-danger" id="q-yes">Quit</button>
+      </div>
+    </div>`;
+    layer.querySelector("#q-cancel").onclick = closeAllModals;
+    layer.querySelector("#q-yes").onclick = () => post({ type: "quit_confirmed" });
+  }
+
+  function showTabContextMenu(x, y, tabId) {
+    const s = state.s;
+    const t = s.tabs.find((x) => x.id === tabId);
+    if (!t) return;
+    const cm = document.getElementById("context-menu");
+    const menuW = 204;
+    const sbRect = document.getElementById("sidebar")?.getBoundingClientRect();
+    let left = Math.min(x, window.innerWidth - menuW - 8);
+    let overlapsStage = true;
+    if (s.settings.tabsLayout === "left" && sbRect && x < sbRect.right + 8 && sbRect.width >= menuW + 14) {
+      left = Math.max(6, Math.min(x, Math.floor(sbRect.right - menuW - 6)));
+      overlapsStage = false;
+    }
+    cm.style.left = `${left}px`;
+    cm.style.top = `${Math.max(8, Math.min(y, window.innerHeight - 360))}px`;
+    cm.classList.remove("hidden");
+    state.contextMenuOpen = overlapsStage;
+    cm.innerHTML = `
+      <button class="ctx-item" data-ca="pin">${icon("pin")}<span>${t.isPinned ? "Unpin Tab" : "Pin Tab"}</span></button>
+      ${t.isPinned ? `<button class="ctx-item" data-ca="pinrow">${icon("layers")}<span>${t.isPinRow ? "Pin as Favorite Tile" : "Pin as Wide Row"}</span></button>` : ""}
+      <button class="ctx-item" data-ca="mute">${icon(t.isMuted ? "volume" : "muted")}<span>${t.isMuted ? "Unmute Audio" : "Mute Audio"}</span></button>
+      ${t.url && !t.url.startsWith("search://") && !t.isSleeping ? `<button class="ctx-item" data-ca="sleep">${icon("moon")}<span>Put to Sleep</span></button>` : ""}
+      <button class="ctx-item" data-ca="rename">${icon("reader")}<span>Rename…</span></button>
+      ${t.url ? `<button class="ctx-item" data-ca="copy">${icon("link")}<span>Copy Address</span></button>` : ""}
+      <button class="ctx-item" data-ca="dup">${icon("layers")}<span>Duplicate</span></button>
+      <button class="ctx-item" data-ca="group">${icon("folder")}<span>Add to New Group…</span></button>
+      <button class="ctx-item" data-ca="split">${icon("split")}<span>Split with New Tab</span></button>
+      ${s.spaces.length > 1 ? `<div class="ctx-sep"></div>` + s.spaces.filter((sp) => sp.id !== t.spaceId).map((sp) => `<button class="ctx-item" data-move-sp="${sp.id}"><span class="space-dot" style="background:${esc(sp.colourHex)};width:10px;height:10px"></span><span>Move to ${esc(sp.name)}</span></button>`).join("") : ""}
+      <div class="ctx-sep"></div>
+      <button class="ctx-item" style="color:var(--danger)" data-ca="close">${icon("trash")}<span>Close Tab</span></button>
+    `;
+    const hideMenu = () => {
+      cm.classList.add("hidden");
+      if (state.contextMenuOpen) {
+        state.contextMenuOpen = false;
+        scheduleGeometrySync();
+      }
+    };
+    cm.querySelectorAll("[data-move-sp]").forEach((b) => {
+      b.onclick = () => {
+        post({ type: "move_tab_to_space", tabId, spaceId: b.dataset.moveSp });
+        hideMenu();
+      };
+    });
+    cm.querySelectorAll("[data-ca]").forEach((b) =>
+      b.onclick = () => {
+        const a = b.dataset.ca;
+        if (a === "pin") post({ type: "pin_tab", tabId });
+        else if (a === "pinrow") post({ type: "toggle_pin_row", tabId });
+        else if (a === "mute") post({ type: "mute_tab", tabId });
+        else if (a === "sleep") post({ type: "sleep_tab", tabId });
+        else if (a === "copy") {
+          navigator.clipboard?.writeText(t.url).catch(() => {});
+          post({ type: "select_tab", tabId });
+          post({ type: "trigger_command", commandId: "tabs.copyAddress" });
+        }
+        else if (a === "dup") post({ type: "duplicate_tab", tabId });
+        else if (a === "group") {
+          hideMenu();
+          openPromptModal({
+            title: "Add Tab to New Group",
+            submitLabel: "Create Group",
+            fields: [{ id: "name", label: "Tab Group Name", value: "Road Trip", placeholder: "Design Review, Q2 Planning…" }],
+            swatches: ["#6366F1", "#37B288", "#3B82F6", "#EC4899", "#F59E0B", "#EA580C"],
+            defaultColor: "#6366F1",
+            onSubmit: ({ name, colourHex }) => {
+              if (name) post({ type: "create_group", name, tabIds: [tabId], colourHex: colourHex || "#6366F1" });
+            },
+          });
+          return;
+        }
+        else if (a === "split") { post({ type: "select_tab", tabId }); post({ type: "create_split" }); }
+        else if (a === "close") post({ type: "close_tab", tabId });
+        else if (a === "rename") {
+          hideMenu();
+          openPromptModal({
+            title: "Rename Tab",
+            submitLabel: "Save",
+            fields: [{ id: "name", label: "Tab Name", value: t.customName || t.title || "", placeholder: "Custom name…" }],
+            onSubmit: ({ name }) => post({ type: "rename_tab", tabId, name }),
+          });
+          return;
+        }
+        hideMenu();
+      }
+    );
+    scheduleGeometrySync();
+  }
+
+  // Geometry synchronization to host Win32 child WebView2 HWNDs
+  let geoTimer = null;
+  function scheduleGeometrySync(immediate = false) {
+    if (IS_LAUNCHER) return;
+    const runSync = () => {
+      geoTimer = null;
+      const s = state.s;
+      if (!s) return;
+      const dpr = window.devicePixelRatio || 1;
+      const stage = document.getElementById("stage-slot");
+      if (!stage) return;
+      const r = stage.getBoundingClientRect();
+      const topTrim = s.findBarOpen ? Math.round(48 * dpr) : 0;
+      const botTrim = s.hoveredLink || s.transientToast ? Math.round(32 * dpr) : 0;
+      const cardMode = s.settings.pageAsCard && (!s.isFullscreen || s.settings.keepCardInFullScreen);
+      const borderInset = cardMode ? Math.round(1 * dpr) : 0;
+      const stagePx = {
+        x: Math.round(r.left * dpr) + borderInset,
+        y: Math.round(r.top * dpr) + borderInset + topTrim,
+        width: Math.max(24, Math.round(r.width * dpr) - borderInset * 2),
+        height: Math.max(24, Math.round(r.height * dpr) - borderInset * 2 - topTrim - botTrim),
+      };
+      const panes = {};
+      const activeTab = s.tabs.find((t) => t.id === s.activeTabId);
+      if (activeTab && activeTab.url && activeTab.internalPage === "none" && !activeTab.url.startsWith("search://")) {
+        const split = activeTab.splitId ? s.splits.find((sp) => sp.id === activeTab.splitId) : null;
+        if (split && split.tabIds.length > 1) {
+          const sizes = split.sizes.length === split.tabIds.length ? split.sizes : split.tabIds.map(() => 1 / split.tabIds.length);
+          let curX = stagePx.x;
+          split.tabIds.forEach((tid, i) => {
+            const w = Math.round(sizes[i] * stagePx.width);
+            panes[tid] = {
+              x: curX + (i > 0 ? 4 : 0),
+              y: stagePx.y,
+              width: Math.max(80, w - (i > 0 ? 4 : 0) - (i < split.tabIds.length - 1 ? 4 : 0)),
+              height: stagePx.height,
+            };
+            curX += w;
+          });
+        } else {
+          panes[activeTab.id] = stagePx;
+        }
+      }
+      post({
+        type: "set_layout_geometry",
+        stage: stagePx,
+        panes,
+        modalOpen: Boolean(state.modal || state.contextMenuOpen),
+        capturePreview: Boolean((state.modal || state.contextMenuOpen) && !s.livePreviewDataUrl),
+      });
+    };
+
+    if (immediate) {
+      if (geoTimer) cancelAnimationFrame(geoTimer);
+      runSync();
+    } else {
+      if (geoTimer) return;
+      geoTimer = requestAnimationFrame(runSync);
+    }
+  }
+
+  function detectWindowResizeEdge(e) {
+    if (IS_LAUNCHER || state.s?.isMaximized || state.s?.isFullscreen) return null;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const b = 6;
+    const left = e.clientX <= b;
+    const right = e.clientX >= w - b;
+    const top = e.clientY <= b;
+    const bottom = e.clientY >= h - b;
+    if (top && left) return ["topLeft", "nwse-resize"];
+    if (top && right) return ["topRight", "nesw-resize"];
+    if (bottom && left) return ["bottomLeft", "nesw-resize"];
+    if (bottom && right) return ["bottomRight", "nwse-resize"];
+    if (left) return ["left", "ew-resize"];
+    if (right) return ["right", "ew-resize"];
+    if (top) return ["top", "ns-resize"];
+    if (bottom) return ["bottom", "ns-resize"];
+    return null;
+  }
+
+  document.addEventListener("mousemove", (e) => {
+    const hit = detectWindowResizeEdge(e);
+    document.documentElement.style.cursor = hit ? hit[1] : "";
+  });
+
+  // Global DOM Event Hooks (Drag window, Resize borders, Sidebar resize, Shortcuts, Edge reveal)
+  document.addEventListener("mousedown", (e) => {
+    if (!e.target.closest("#context-menu")) {
+      document.getElementById("context-menu").classList.add("hidden");
+      if (state.contextMenuOpen) {
+        state.contextMenuOpen = false;
+        scheduleGeometrySync();
+      }
+    }
+    if (e.button === 0) {
+      const hit = detectWindowResizeEdge(e);
+      if (hit) {
+        e.preventDefault();
+        post({ type: "window_resize", edge: hit[0] });
+        return;
+      }
+      if (e.target.closest(".drag-region") && !e.target.closest(".no-drag, button, input, .sidebar-resizer")) {
+        post({ type: "window_cmd", action: "drag" });
+      }
+    }
+  });
+
+  document.addEventListener("dblclick", (e) => {
+    if (e.button === 0 && e.target.closest(".drag-region") && !e.target.closest(".no-drag, button, input, .sidebar-resizer")) {
+      post({ type: "window_cmd", action: "maximize" });
+    }
+  });
+
+  document.getElementById("sidebar-resizer")?.addEventListener("mousedown", (ev) => {
+    ev.preventDefault();
+    const resEl = document.getElementById("sidebar-resizer");
+    resEl?.classList.add("dragging");
+    const startX = ev.clientX;
+    const origW = state.s?.settings?.sidebarWidth || 232;
+    const isRight = state.s?.settings?.tabsLayout === "right";
+    const move = (m) => {
+      const delta = isRight ? startX - m.clientX : m.clientX - startX;
+      const w = Math.max(176, Math.min(440, Math.round(origW + delta)));
+      document.documentElement.style.setProperty("--sidebar-w", `${w}px`);
+      scheduleGeometrySync(true);
+    };
+    const up = (u) => {
+      resEl?.classList.remove("dragging");
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      const delta = isRight ? startX - u.clientX : u.clientX - startX;
+      const w = Math.max(176, Math.min(440, Math.round(origW + delta)));
+      post({ type: "update_settings", patch: { sidebarWidth: w } });
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  });
+
+  document.getElementById("side-panel-resizer")?.addEventListener("mousedown", (ev) => {
+    ev.preventDefault();
+    const resEl = document.getElementById("side-panel-resizer");
+    resEl?.classList.add("dragging");
+    const startX = ev.clientX;
+    const origW = state.s?.settings?.sidePanelWidth || 340;
+    const move = (m) => {
+      const w = Math.max(260, Math.min(520, Math.round(origW + (startX - m.clientX))));
+      document.documentElement.style.setProperty("--sidepanel-w", `${w}px`);
+      scheduleGeometrySync(true);
+    };
+    const up = (u) => {
+      resEl?.classList.remove("dragging");
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      const w = Math.max(260, Math.min(520, Math.round(origW + (startX - u.clientX))));
+      post({ type: "update_settings", patch: { sidePanelWidth: w } });
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (state.modal && !IS_LAUNCHER) closeAllModals();
+      else if (state.s?.findBarOpen) post({ type: "close_find_bar" });
+    }
+  });
+
+  document.getElementById("edge-reveal-zone")?.addEventListener("mouseenter", () => {
+    if (state.s?.sidebarFolded && !state.s?.sidebarRevealed) {
+      post({ type: "set_sidebar_revealed", revealed: true });
+    }
+  });
+  document.getElementById("sidebar")?.addEventListener("mouseleave", () => {
+    if (state.s?.sidebarFolded && state.s?.sidebarRevealed) {
+      post({ type: "set_sidebar_revealed", revealed: false });
+    }
+  });
+  document.getElementById("sidebar")?.addEventListener("transitionend", () => {
+    scheduleGeometrySync(true);
+  });
+  let lastSwipeAt = 0;
+  document.getElementById("sidebar")?.addEventListener("wheel", (e) => {
+    if (Math.abs(e.deltaX) > 36 && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.4) {
+      const now = Date.now();
+      if (now - lastSwipeAt > 420) {
+        lastSwipeAt = now;
+        post({ type: "swipe_space", direction: e.deltaX > 0 ? 1 : -1 });
+      }
+    }
+  }, { passive: true });
+
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => scheduleGeometrySync(true)).observe(document.body);
+    const stageEl = document.getElementById("stage-slot");
+    if (stageEl) {
+      new ResizeObserver(() => scheduleGeometrySync(true)).observe(stageEl);
+    }
+  }
+  window.addEventListener("resize", () => scheduleGeometrySync(true));
+
+  post({ type: "ui_ready" });
+})();

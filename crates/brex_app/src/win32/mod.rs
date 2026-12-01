@@ -1,0 +1,540 @@
+use std::ffi::c_void;
+use std::sync::{Arc, OnceLock};
+
+use brex_core::models::{AppearanceLook, GlassStyle};
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWM_SYSTEMBACKDROP_TYPE,
+    DWM_WINDOW_CORNER_PREFERENCE,
+};
+use windows::Win32::Graphics::Gdi::{
+    CreateSolidBrush, GetMonitorInfoW, MonitorFromWindow, ScreenToClient, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::MARGINS;
+use windows::Win32::UI::HiDpi::{
+    GetDpiForWindow, GetSystemMetricsForDpi, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
+    GetSystemMetrics, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, IsZoomed,
+    LoadCursorW, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW,
+    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
+    CREATESTRUCTW, CW_USEDEFAULT, GWLP_USERDATA, GWL_STYLE, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
+    HTCAPTION, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST,
+    IDC_ARROW, MINMAXINFO, MSG, NCCALCSIZE_PARAMS, SM_CXFRAME, SM_CXPADDEDBORDER,
+    SM_CXVIRTUALSCREEN, SM_CYFRAME, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_MAXIMIZE,
+    SW_RESTORE, SW_SHOW, WINDOWPLACEMENT, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_CREATE, WM_DESTROY,
+    WM_DPICHANGED, WM_GETMINMAXINFO, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_SIZE,
+    WM_TIMER, WNDCLASSEXW, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
+    WS_POPUP,
+};
+
+pub const WM_APP_WAKE: u32 = WM_APP + 10;
+pub const WM_APP_CLOSE_SELF: u32 = WM_APP + 11;
+pub const TIMER_LIFECYCLE: usize = 1001;
+
+static CLASS_REG_MAIN: OnceLock<()> = OnceLock::new();
+static CLASS_REG_POPUP: OnceLock<()> = OnceLock::new();
+
+pub fn enable_per_monitor_v2_dpi() {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
+pub type EventHandler = Arc<dyn Fn(WindowEvent)>;
+
+#[derive(Debug, Clone)]
+pub enum WindowEvent {
+    Resized { width: i32, height: i32, maximized: bool },
+    Wake,
+    LifecycleTick,
+    Closing,
+    PopupResized { hwnd: isize, width: i32, height: i32 },
+    PopupClosed { hwnd: isize },
+}
+
+struct WindowUserData {
+    handler: EventHandler,
+    is_popup: bool,
+    borderless_frame: bool,
+    is_fullscreen: bool,
+    saved_placement: WINDOWPLACEMENT,
+    saved_style: u32,
+}
+
+pub fn create_main_window(
+    title: &str,
+    saved_rect: Option<(i32, i32, i32, i32, bool)>,
+    handler: EventHandler,
+) -> anyhow::Result<HWND> {
+    let hinstance = unsafe { GetModuleHandleW(None)? };
+
+    CLASS_REG_MAIN.get_or_init(|| unsafe {
+        let bg = CreateSolidBrush(COLORREF(0x00171110));
+        let icon = LoadIconW(Some(hinstance.into()), PCWSTR(1 as *const u16))
+            .unwrap_or_default();
+        let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(main_wnd_proc),
+            hInstance: hinstance.into(),
+            hIcon: icon,
+            hCursor: cursor,
+            hbrBackground: bg,
+            lpszClassName: w!("BrexSearch.MainWindow"),
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+    });
+
+    let (x, y, w, h, start_max) = clamp_window_rect(saved_rect.unwrap_or((CW_USEDEFAULT, CW_USEDEFAULT, 1320, 860, false)));
+    let w_title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+
+    let mut ud = Box::new(WindowUserData {
+        handler,
+        is_popup: false,
+        borderless_frame: true,
+        is_fullscreen: false,
+        saved_placement: WINDOWPLACEMENT {
+            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        },
+        saved_style: 0,
+    });
+    let ud_ptr = &mut *ud as *mut WindowUserData as *mut c_void;
+
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("BrexSearch.MainWindow"),
+            PCWSTR(w_title.as_ptr()),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            x,
+            y,
+            w,
+            h,
+            None,
+            None,
+            Some(hinstance.into()),
+            Some(ud_ptr),
+        )?
+    };
+    std::mem::forget(ud);
+
+    unsafe {
+        let _ = SetTimer(Some(hwnd), TIMER_LIFECYCLE, 60_000, None);
+        let _ = ShowWindow(hwnd, if start_max { SW_MAXIMIZE } else { SW_SHOW });
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+        );
+    }
+    Ok(hwnd)
+}
+
+pub fn create_popup_window(
+    title: &str,
+    width: i32,
+    height: i32,
+    topmost: bool,
+    borderless: bool,
+    tool_window: bool,
+    handler: EventHandler,
+) -> anyhow::Result<HWND> {
+    let hinstance = unsafe { GetModuleHandleW(None)? };
+
+    CLASS_REG_POPUP.get_or_init(|| unsafe {
+        let bg = CreateSolidBrush(COLORREF(0x00171110));
+        let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(main_wnd_proc),
+            hInstance: hinstance.into(),
+            hCursor: cursor,
+            hbrBackground: bg,
+            lpszClassName: w!("BrexSearch.PopupWindow"),
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+    });
+
+    let vx = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+    let vy = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+    let vw = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) }.max(1280);
+    let vh = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) }.max(720);
+    let px = vx + (vw - width) / 2;
+    let py = vy + (vh - height) / 2;
+
+    let mut ex_style = WINDOW_EX_STYLE(0);
+    if topmost {
+        ex_style |= WS_EX_TOPMOST;
+    }
+    if tool_window {
+        ex_style |= WS_EX_TOOLWINDOW;
+    }
+    let style = if borderless {
+        WS_POPUP | WS_CLIPCHILDREN
+    } else {
+        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN
+    };
+
+    let mut ud = Box::new(WindowUserData {
+        handler,
+        is_popup: true,
+        borderless_frame: borderless,
+        is_fullscreen: false,
+        saved_placement: WINDOWPLACEMENT::default(),
+        saved_style: 0,
+    });
+    let ud_ptr = &mut *ud as *mut WindowUserData as *mut c_void;
+    let w_title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+
+    let hwnd = unsafe {
+        CreateWindowExW(
+            ex_style,
+            w!("BrexSearch.PopupWindow"),
+            PCWSTR(w_title.as_ptr()),
+            style,
+            px,
+            py,
+            width,
+            height,
+            None,
+            None,
+            Some(hinstance.into()),
+            Some(ud_ptr),
+        )?
+    };
+    std::mem::forget(ud);
+
+    apply_dwm_appearance(hwnd, AppearanceLook::Dark, true, GlassStyle::Frosted);
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hwnd);
+    }
+    Ok(hwnd)
+}
+
+pub fn apply_dwm_appearance(
+    hwnd: HWND,
+    look: AppearanceLook,
+    glass_enabled: bool,
+    glass_style: GlassStyle,
+) {
+    unsafe {
+        let dark: i32 = match look {
+            AppearanceLook::Light => 0,
+            AppearanceLook::Dark | AppearanceLook::System => 1,
+        };
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark as *const i32 as *const c_void,
+            std::mem::size_of::<i32>() as u32,
+        );
+
+        let corner = DWM_WINDOW_CORNER_PREFERENCE(2); // DWMWCP_ROUND
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const DWM_WINDOW_CORNER_PREFERENCE as *const c_void,
+            std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+        );
+
+        let backdrop = if !glass_enabled {
+            DWM_SYSTEMBACKDROP_TYPE(1) // DWMSBT_NONE
+        } else {
+            match glass_style {
+                GlassStyle::Frosted => DWM_SYSTEMBACKDROP_TYPE(2), // DWMSBT_MAINWINDOW (Mica)
+                GlassStyle::Liquid => DWM_SYSTEMBACKDROP_TYPE(3),  // DWMSBT_TRANSIENTWINDOW (Acrylic)
+            }
+        };
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            &backdrop as *const DWM_SYSTEMBACKDROP_TYPE as *const c_void,
+            std::mem::size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
+        );
+
+        let margins = MARGINS {
+            cxLeftWidth: 0,
+            cxRightWidth: 0,
+            cyTopHeight: 1,
+            cyBottomHeight: 0,
+        };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+    }
+}
+
+pub fn toggle_fullscreen(hwnd: HWND) -> bool {
+    unsafe {
+        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowUserData;
+        if ptr.is_null() {
+            return false;
+        }
+        let ud = &mut *ptr;
+        if !ud.is_fullscreen {
+            ud.saved_style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+            ud.saved_placement.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+            let _ = GetWindowPlacement(hwnd, &mut ud.saved_placement);
+            let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(mon, &mut mi).as_bool() {
+                SetWindowLongPtrW(
+                    hwnd,
+                    GWL_STYLE,
+                    (ud.saved_style & !(WS_OVERLAPPEDWINDOW.0)) as isize,
+                );
+                let r = mi.rcMonitor;
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_FRAMECHANGED | SWP_NOACTIVATE,
+                );
+                ud.is_fullscreen = true;
+            }
+        } else {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, ud.saved_style as isize);
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_NOTOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED,
+            );
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            ud.is_fullscreen = false;
+        }
+        ud.is_fullscreen
+    }
+}
+
+pub fn drag_move_window(hwnd: HWND) {
+    unsafe {
+        let _ = ReleaseCapture();
+        let _ = SendMessageW(hwnd, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(LPARAM(0)));
+    }
+}
+
+pub fn drag_resize_window(hwnd: HWND, hit_test: isize) {
+    unsafe {
+        let _ = ReleaseCapture();
+        let _ = SendMessageW(hwnd, WM_NCLBUTTONDOWN, Some(WPARAM(hit_test as usize)), Some(LPARAM(0)));
+    }
+}
+
+pub fn wake_window(hwnd: HWND) {
+    if !hwnd.0.is_null() {
+        unsafe {
+            let _ = PostMessageW(Some(hwnd), WM_APP_WAKE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+pub fn get_client_size(hwnd: HWND) -> (i32, i32) {
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetClientRect(hwnd, &mut r);
+    }
+    ((r.right - r.left).max(1), (r.bottom - r.top).max(1))
+}
+
+pub fn is_window_zoomed(hwnd: HWND) -> bool {
+    unsafe { IsZoomed(hwnd).as_bool() }
+}
+
+pub fn get_window_rect_tuple(hwnd: HWND) -> (i32, i32, i32, i32, bool) {
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(hwnd, &mut r);
+        let max = IsZoomed(hwnd).as_bool();
+        (r.left, r.top, (r.right - r.left).max(280), (r.bottom - r.top).max(200), max)
+    }
+}
+
+pub fn run_message_loop() {
+    unsafe {
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
+pub fn clamp_window_rect(rect: (i32, i32, i32, i32, bool)) -> (i32, i32, i32, i32, bool) {
+    let (x, y, w, h, max) = rect;
+    let w = w.clamp(280, 7680);
+    let h = h.clamp(200, 4320);
+    if x == CW_USEDEFAULT || y == CW_USEDEFAULT {
+        return (CW_USEDEFAULT, CW_USEDEFAULT, w, h, max);
+    }
+    let vx = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+    let vy = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+    let vw = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) }.max(1280);
+    let vh = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) }.max(720);
+    let cx = x.clamp(vx, vx + vw - 160);
+    let cy = y.clamp(vy, vy + vh - 120);
+    (cx, cy, w, h, max)
+}
+
+unsafe extern "system" fn main_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if msg == WM_CREATE {
+        let cs = &*(lparam.0 as *const CREATESTRUCTW);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize);
+        return LRESULT(0);
+    }
+
+    let ud_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowUserData;
+    if ud_ptr.is_null() {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    let ud = &mut *ud_ptr;
+
+    match msg {
+        WM_NCCALCSIZE => {
+            if ud.borderless_frame && wparam.0 != 0 {
+                let params = &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS);
+                if IsZoomed(hwnd).as_bool() {
+                    let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                    let mut mi = MONITORINFO {
+                        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                        ..Default::default()
+                    };
+                    if GetMonitorInfoW(mon, &mut mi).as_bool() {
+                        params.rgrc[0] = mi.rcWork;
+                    }
+                } else if !ud.is_fullscreen && !ud.is_popup {
+                    // Preserve invisible Win11 exterior resize borders (left, right, bottom)
+                    // so dragging any edge works even when child WebView2 fills the client rect.
+                    let dpi = GetDpiForWindow(hwnd).max(96);
+                    let pad = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                    let fx = GetSystemMetricsForDpi(SM_CXFRAME, dpi) + pad;
+                    let fy = GetSystemMetricsForDpi(SM_CYFRAME, dpi) + pad;
+                    params.rgrc[0].left += fx;
+                    params.rgrc[0].right -= fx;
+                    params.rgrc[0].bottom -= fy;
+                }
+                return LRESULT(0);
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_NCHITTEST => {
+            if ud.borderless_frame && !ud.is_fullscreen && !IsZoomed(hwnd).as_bool() {
+                let x = (lparam.0 as i32 as i16) as i32;
+                let y = ((lparam.0 >> 16) as i32 as i16) as i32;
+                let mut pt = POINT { x, y };
+                let _ = ScreenToClient(hwnd, &mut pt);
+                let mut rc = RECT::default();
+                let _ = GetClientRect(hwnd, &mut rc);
+                let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+                let b = (6 * dpi + 48) / 96;
+
+                let left = pt.x < b;
+                let right = pt.x >= rc.right - b;
+                let top = pt.y < b;
+                let bottom = pt.y >= rc.bottom - b;
+
+                if top && left { return LRESULT(HTTOPLEFT as isize); }
+                if top && right { return LRESULT(HTTOPRIGHT as isize); }
+                if bottom && left { return LRESULT(HTBOTTOMLEFT as isize); }
+                if bottom && right { return LRESULT(HTBOTTOMRIGHT as isize); }
+                if left { return LRESULT(HTLEFT as isize); }
+                if right { return LRESULT(HTRIGHT as isize); }
+                if top { return LRESULT(HTTOP as isize); }
+                if bottom { return LRESULT(HTBOTTOM as isize); }
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_GETMINMAXINFO => {
+            let mm = &mut *(lparam.0 as *mut MINMAXINFO);
+            mm.ptMinTrackSize.x = 280;
+            mm.ptMinTrackSize.y = 200;
+            LRESULT(0)
+        }
+        WM_SIZE => {
+            if wparam.0 != 1 {
+                let (w, h) = get_client_size(hwnd);
+                if ud.is_popup {
+                    (ud.handler)(WindowEvent::PopupResized {
+                        hwnd: hwnd.0 as isize,
+                        width: w,
+                        height: h,
+                    });
+                } else {
+                    let maximized = IsZoomed(hwnd).as_bool();
+                    (ud.handler)(WindowEvent::Resized { width: w, height: h, maximized });
+                }
+            }
+            LRESULT(0)
+        }
+        WM_DPICHANGED => {
+            let suggested = &*(lparam.0 as *const RECT);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                suggested.left,
+                suggested.top,
+                suggested.right - suggested.left,
+                suggested.bottom - suggested.top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            LRESULT(0)
+        }
+        WM_APP_WAKE => {
+            (ud.handler)(WindowEvent::Wake);
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            if wparam.0 == TIMER_LIFECYCLE {
+                (ud.handler)(WindowEvent::LifecycleTick);
+            }
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            if !ud.is_popup {
+                (ud.handler)(WindowEvent::Closing);
+            }
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            let boxed = Box::from_raw(ud_ptr);
+            if boxed.is_popup {
+                (boxed.handler)(WindowEvent::PopupClosed { hwnd: hwnd.0 as isize });
+            } else {
+                PostQuitMessage(0);
+            }
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}

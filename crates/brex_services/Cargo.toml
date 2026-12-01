@@ -1,0 +1,19 @@
+[package]
+name = "brex_services"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+brex_core = { path = "../brex_core" }
+brex_data = { path = "../brex_data" }
+chrono.workspace = true
+notify.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+url.workspace = true
+uuid.workspace = true

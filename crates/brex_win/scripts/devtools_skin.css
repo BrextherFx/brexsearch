@@ -1,0 +1,16 @@
+html.__search_fade_scrollbars::-webkit-scrollbar,
+html.__search_fade_scrollbars *::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+html.__search_fade_scrollbars::-webkit-scrollbar-thumb,
+html.__search_fade_scrollbars *::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.25);
+  border-radius: 999px;
+}
+
+html.__search_fade_scrollbars:hover::-webkit-scrollbar-thumb,
+html.__search_fade_scrollbars *:hover::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.55);
+}

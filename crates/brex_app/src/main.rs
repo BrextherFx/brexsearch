@@ -1,0 +1,333 @@
+#![recursion_limit = "512"]
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+pub mod bridge;
+pub mod ui;
+pub mod webview;
+pub mod win32;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+use brex_core::models::AppWindowRecord;
+use brex_win::hotkeys::GlobalHotKeyService;
+use brex_win::ipc::{AgentPipeServer, SingleInstancePipe};
+use brex_win::system::ProtocolRegistrationService;
+use brex_win::watchers::ScreenshotFolderWatcher;
+use tokio::sync::mpsc;
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+
+use crate::bridge::{AppState, HostCommand, WindowCmd};
+use crate::webview::WebViewHost;
+use crate::win32::{
+    apply_dwm_appearance, create_main_window, drag_move_window, drag_resize_window,
+    enable_per_monitor_v2_dpi, get_client_size, get_window_rect_tuple, is_window_zoomed,
+    run_message_loop, wake_window, WindowEvent,
+};
+
+const HOTKEY_LAUNCHER_ID: i32 = 1;
+
+fn install_panic_hook() {
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let log_dir = std::path::PathBuf::from(local).join("BrexSearch");
+            let _ = std::fs::create_dir_all(&log_dir);
+            let msg = format!(
+                "[{}] PANIC: {}\n",
+                chrono::Utc::now().to_rfc3339(),
+                info
+            );
+            let _ = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(log_dir.join("crash.log"))
+                .and_then(|mut f| std::io::Write::write_all(&mut f, msg.as_bytes()));
+        }
+        prev(info);
+    }));
+}
+
+fn main() {
+    install_panic_hook();
+    enable_per_monitor_v2_dpi();
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let _rt_guard = rt.enter();
+
+    // Forward CLI launch arguments to existing running BrexSearch instance if present
+    let bypass_single = args.iter().any(|a| a == "--new-instance");
+    if !bypass_single && rt.block_on(SingleInstancePipe::try_forward_to_existing(&args, None)) {
+        return;
+    }
+
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+
+    let app = AppState::initialize(None);
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = ProtocolRegistrationService::ensure_user_capabilities_registered(
+            &exe.to_string_lossy(),
+        );
+    }
+
+    let saved_rect = {
+        let g = app.inner.read().unwrap();
+        g.snapshot
+            .windows
+            .first()
+            .map(|w| (w.left, w.top, w.width, w.height, w.is_maximized))
+    };
+
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<HostCommand>();
+    let cmd_rx = Rc::new(RefCell::new(cmd_rx));
+    let host_slot: Rc<RefCell<Option<Rc<RefCell<WebViewHost>>>>> = Rc::new(RefCell::new(None));
+    let pending_resize: Rc<RefCell<Option<(i32, i32, bool)>>> = Rc::new(RefCell::new(None));
+
+    let app_ev = Arc::clone(&app);
+    let rx_ev = Rc::clone(&cmd_rx);
+    let host_ev = Rc::clone(&host_slot);
+    let pending_resize_wake = Rc::clone(&pending_resize);
+    let pending_resize_res = Rc::clone(&pending_resize);
+
+    let hwnd = create_main_window(
+        "BrexSearch",
+        saved_rect,
+        Arc::new(move |ev| match ev {
+            WindowEvent::Resized {
+                width,
+                height,
+                maximized,
+            } => {
+                if let Some(ref h) = *host_ev.borrow() {
+                    if let Ok(mut hm) = h.try_borrow_mut() {
+                        hm.resize_chrome(width, height, maximized);
+                    } else {
+                        *pending_resize_res.borrow_mut() = Some((width, height, maximized));
+                    }
+                }
+            }
+            WindowEvent::Wake => {
+                let mut post_drag: Option<(windows::Win32::Foundation::HWND, Option<isize>)> = None;
+                if let Some(ref h) = *host_ev.borrow() {
+                    if let Ok(mut hm) = h.try_borrow_mut() {
+                        let main_hwnd = hm.hwnd_main;
+                        let mut deferred_sync = false;
+                        let mut deferred_layout: Option<HostCommand> = None;
+                        if let Ok(mut rx) = rx_ev.try_borrow_mut() {
+                            while let Ok(cmd) = rx.try_recv() {
+                                match cmd {
+                                    HostCommand::SyncChromeUi => deferred_sync = true,
+                                    cmd @ HostCommand::UpdateLayout { .. } => {
+                                        deferred_layout = Some(cmd);
+                                    }
+                                    HostCommand::WindowAction(WindowCmd::DragMove) => {
+                                        post_drag = Some((main_hwnd, None));
+                                    }
+                                    HostCommand::WindowAction(WindowCmd::DragResize(ht)) => {
+                                        post_drag = Some((main_hwnd, Some(ht)));
+                                    }
+                                    other => hm.process_command(other),
+                                }
+                            }
+                        }
+                        if let Some(layout_cmd) = deferred_layout {
+                            hm.process_command(layout_cmd);
+                        }
+                        if deferred_sync {
+                            hm.process_command(HostCommand::SyncChromeUi);
+                        }
+                        if let Some((w, h_sz, max)) = pending_resize_wake.borrow_mut().take() {
+                            hm.resize_chrome(w, h_sz, max);
+                        }
+                        drop(hm);
+                    }
+                    if let Some((main_hwnd, hit_opt)) = post_drag {
+                        match hit_opt {
+                            Some(ht) => drag_resize_window(main_hwnd, ht),
+                            None => drag_move_window(main_hwnd),
+                        }
+                        let (w, h_sz) = get_client_size(main_hwnd);
+                        let max = is_window_zoomed(main_hwnd);
+                        if let Ok(mut hm) = h.try_borrow_mut() {
+                            hm.resize_chrome(w, h_sz, max);
+                        }
+                    }
+                }
+            }
+            WindowEvent::LifecycleTick => {
+                app_ev.run_lifecycle_maintenance();
+            }
+            WindowEvent::Closing => {
+                if let Some(ref h) = *host_ev.borrow() {
+                    if let Ok(hr) = h.try_borrow() {
+                        let rect = get_window_rect_tuple(hr.hwnd_main);
+                        let mut g = app_ev.inner.write().unwrap();
+                        let wid = g.active_window_id;
+                        let sid = g.active_space_id;
+                        let pid = g.active_profile_id;
+                        let aid = g.active_tab_id;
+                        g.snapshot.windows = vec![AppWindowRecord {
+                            id: wid,
+                            space_id: sid,
+                            profile_id: pid,
+                            left: rect.0,
+                            top: rect.1,
+                            width: rect.2,
+                            height: rect.3,
+                            is_maximized: rect.4,
+                            active_tab_id: aid,
+                        }];
+                    }
+                }
+                app_ev.persist_all();
+            }
+            _ => {}
+        }),
+    )
+    .expect("create main Win32 window");
+
+    {
+        let g = app.inner.read().unwrap();
+        apply_dwm_appearance(hwnd, g.settings.look, g.settings.glass_enabled, g.settings.glass_style);
+    }
+
+    let hwnd_isize = hwnd.0 as isize;
+    app.attach_host(
+        cmd_tx.clone(),
+        Arc::new(move || {
+            wake_window(windows::Win32::Foundation::HWND(hwnd_isize as *mut _));
+        }),
+    );
+
+    let host = WebViewHost::new(hwnd, Arc::clone(&app));
+    *host_slot.borrow_mut() = Some(host);
+
+    {
+        let (w, h) = get_client_size(hwnd);
+        let max = is_window_zoomed(hwnd);
+        if let Some(ref h_inst) = *host_slot.borrow() {
+            if let Ok(mut hm) = h_inst.try_borrow_mut() {
+                hm.resize_chrome(w, h, max);
+            }
+        }
+    }
+
+    // Background Windows Integrations
+    let app_ipc = Arc::clone(&app);
+    let _single_pipe = SingleInstancePipe::start(None, move |incoming| {
+        let mut opened = false;
+        for arg in incoming {
+            if arg.starts_with("--") || arg.trim().is_empty() {
+                continue;
+            }
+            app_ipc.open_or_navigate_tab(&arg, true, false, false, None);
+            opened = true;
+        }
+        if !opened {
+            app_ipc.emit(HostCommand::WindowAction(WindowCmd::ActivateMain));
+        }
+    });
+
+    let app_agent_count = Arc::clone(&app);
+    let _agent_pipe = AgentPipeServer::start(
+        Arc::clone(&app),
+        Arc::clone(&app.vault),
+        None,
+        Arc::new(move |cnt| {
+            app_agent_count.inner.write().unwrap().agent_session_count = cnt;
+            app_agent_count.emit(HostCommand::SyncChromeUi);
+        }),
+    );
+
+    let app_hotkey = Arc::clone(&app);
+    let hotkey_svc = GlobalHotKeyService::new(move |id| {
+        if id == HOTKEY_LAUNCHER_ID {
+            app_hotkey.emit(HostCommand::ToggleGlobalLauncher);
+        }
+    });
+    {
+        let g = app.inner.read().unwrap();
+        if g.settings.global_launcher_enabled {
+            let _ = hotkey_svc.register(HOTKEY_LAUNCHER_ID, &g.settings.global_launcher_shortcut);
+        }
+    }
+
+    let app_shots = Arc::clone(&app);
+    let mut shot_watcher = ScreenshotFolderWatcher::new();
+    {
+        let enabled = app.inner.read().unwrap().settings.show_screenshots_in_downloads;
+        shot_watcher.configure(enabled, move |path| {
+            let fname = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Screenshot.png")
+                .to_string();
+            let mut g = app_shots.inner.write().unwrap();
+            if g.snapshot
+                .downloads
+                .iter()
+                .all(|d| d.destination_path != path.to_string_lossy())
+            {
+                g.snapshot.downloads.insert(
+                    0,
+                    brex_core::models::DownloadEntry {
+                        id: uuid::Uuid::new_v4(),
+                        file_name: fname,
+                        source_url: String::new(),
+                        destination_path: path.to_string_lossy().into_owned(),
+                        completed_bytes: 0,
+                        total_bytes: 0,
+                        state: brex_core::models::DownloadState::Completed,
+                        error_description: None,
+                        started_utc: chrono::Utc::now(),
+                        is_screenshot: true,
+                    },
+                );
+            }
+            drop(g);
+            app_shots.emit(HostCommand::SyncChromeUi);
+        });
+    }
+
+    // Folder Sync watcher
+    {
+        let (enabled, sync_path) = {
+            let g = app.inner.read().unwrap();
+            (g.settings.folder_sync_enabled, g.settings.folder_sync_path.clone())
+        };
+        let app_sync = Arc::clone(&app);
+        if let Ok(mut sync) = app.sync_service.lock() {
+            sync.configure_watcher(sync_path.as_deref(), enabled, move || {
+                app_sync.sync_now();
+            });
+        }
+    }
+
+    // Open any initial URL / file passed on CLI
+    for arg in &args {
+        if !arg.starts_with("--") && !arg.trim().is_empty() {
+            app.open_or_navigate_tab(arg, false, false, false, None);
+        }
+    }
+
+    // Check for updates non-blockingly
+    let _sync_anchor: Mutex<()> = Mutex::new(());
+    app.check_updates_async();
+
+    // Run Win32 UI STA event loop
+    run_message_loop();
+
+    drop(shot_watcher);
+    drop(hotkey_svc);
+    app.persist_all();
+    unsafe {
+        CoUninitialize();
+    }
+}
