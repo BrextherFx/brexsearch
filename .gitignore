@@ -3,10 +3,11 @@
 **/*.rs.bk
 **/*.pdb
 
-# Packaged binary artifacts (installers & zips built locally into dist/)
+# Packaged binary artifacts & internal docs
 /dist/*.exe
 /dist/*.zip
 /dist/*.msi
+/docs/
 
 # Temporary logs, test artifacts & OS metadata
 *.log
