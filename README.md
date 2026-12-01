@@ -92,7 +92,7 @@ cargo build --release --workspace
 ---
 
 ## Downloads
-Prebuilt Windows x64 binaries (`BrexSearchSetup-1.0.29-win-x64.exe`, portable ZIP, and standalone `BrexSearch.exe`) are published on [GitHub Releases](https://github.com/BrextherFx/brexsearch/releases) alongside SHA-256 digests in [`dist/CHECKSUMS.txt`](dist/CHECKSUMS.txt).
+Pre-built Windows x64 installers, portable ZIPs, standalone executables, and SHA-256 checksums are available on the [Releases](https://github.com/BrextherFx/brexsearch/releases) page.
 
 ---
 
