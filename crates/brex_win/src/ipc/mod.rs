@@ -407,7 +407,7 @@ impl AgentPipeServer {
             "hello" => {
                 let info = json!({
                     "browser": "BrexSearch",
-                    "version": "1.0.29",
+                    "version": "1.0.30",
                     "client": identity.client_name,
                     "signed": identity.is_signed,
                     "canSeeOpenTabs": can_see_open_tabs,

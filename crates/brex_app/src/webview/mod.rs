@@ -758,6 +758,13 @@ impl WebViewHost {
                     }
                 }
             }
+            HostCommand::StopTabLoading { tab_id } => {
+                if let Some(tw) = self.tabs.get(&tab_id) {
+                    unsafe {
+                        let _ = tw.wv.Stop();
+                    }
+                }
+            }
             HostCommand::SetTabMuted { tab_id, muted } => {
                 if let Some(tw) = self.tabs.get(&tab_id) {
                     if let Ok(wv8) = tw.wv.cast::<ICoreWebView2_8>() {
@@ -1255,6 +1262,7 @@ impl WebViewHost {
                             let (should_block, send_gpc) =
                                 app_net.should_block_request(&req_url, doc_host.as_deref());
                             if should_block {
+                                app_net.record_blocked_request(tab_id);
                                 if let Ok(resp) = env_req.CreateWebResourceResponse(
                                     None,
                                     403,
@@ -1315,17 +1323,47 @@ impl WebViewHost {
                                     let _ = wv_inner.Navigate(PCWSTR(h.as_ptr()));
                                 }
                             } else {
+                                app_nav.reset_blocked_count(tab_id);
                                 if let Some(t) = app_nav.inner.write().unwrap().snapshot.tabs.iter_mut().find(|t| t.id == tab_id) {
                                     t.is_loading = true;
                                     t.load_error = None;
                                 }
+                                let app_wd = Arc::clone(&app_nav);
+                                tokio::spawn(async move {
+                                    tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+                                    let mut changed = false;
+                                    if let Some(t) = app_wd.inner.write().unwrap().snapshot.tabs.iter_mut().find(|t| t.id == tab_id) {
+                                        if t.is_loading {
+                                            t.is_loading = false;
+                                            changed = true;
+                                        }
+                                    }
+                                    if changed {
+                                        app_wd.emit(HostCommand::SyncChromeUi);
+                                    }
+                                });
                                 app_nav.emit(HostCommand::SyncChromeUi);
                             }
                         } else {
+                            app_nav.reset_blocked_count(tab_id);
                             if let Some(t) = app_nav.inner.write().unwrap().snapshot.tabs.iter_mut().find(|t| t.id == tab_id) {
                                 t.is_loading = true;
                                 t.load_error = None;
                             }
+                            let app_wd = Arc::clone(&app_nav);
+                            tokio::spawn(async move {
+                                tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+                                let mut changed = false;
+                                if let Some(t) = app_wd.inner.write().unwrap().snapshot.tabs.iter_mut().find(|t| t.id == tab_id) {
+                                    if t.is_loading {
+                                        t.is_loading = false;
+                                        changed = true;
+                                    }
+                                }
+                                if changed {
+                                    app_wd.emit(HostCommand::SyncChromeUi);
+                                }
+                            });
                             app_nav.emit(HostCommand::SyncChromeUi);
                         }
                     }

@@ -206,11 +206,13 @@
     const f = faviconUrl(url);
     const h = (hostOf(url) || fallbackTitle || "S").replace(/^www\./, "");
     const ch = esc((h[0] || "S").toUpperCase());
+    const s2 = h ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(h)}&sz=64` : "";
     const badge = `<span class="fav-fallback" style="width:${size}px;height:${size}px;border-radius:4px;background:var(--accent-bg);color:var(--accent);display:none;align-items:center;justify-content:center;font-size:${Math.max(9, size - 5)}px;font-weight:700;flex-shrink:0">${ch}</span>`;
     if (!f) {
       return badge.replace("display:none", "display:inline-flex");
     }
-    return `<img class="tab-fav" style="width:${size}px;height:${size}px" src="${esc(f)}" alt="" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';"/>${badge}`;
+    const onErr = `if(!this.dataset.s2&&'${esc(s2)}'){this.dataset.s2='1';this.src='${esc(s2)}';}else{this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';}`;
+    return `<img class="tab-fav" style="width:${size}px;height:${size}px" src="${esc(f)}" alt="" onerror="${onErr}"/>${badge}`;
   }
 
   function arcProgressBarHtml(completedBytes, totalBytes, dlState) {
@@ -389,15 +391,15 @@
     // Pinned Favorite Tiles Grid + Wide Pinned Rows
     const spaceTabs = s.tabs.filter((t) => t.spaceId === s.activeSpaceId);
     const pins = spaceTabs.filter((t) => t.isPinned && !t.pinFolderId);
-    const favSquares = sets.pinsAsRows ? [] : pins.filter((t) => !t.isPinRow);
-    const pinRows = sets.pinsAsRows ? pins : pins.filter((t) => t.isPinRow);
+    const favSquares = pins.filter((t) => !t.isPinRow);
+    const pinRows = pins.filter((t) => t.isPinRow);
     const pinsEl = document.getElementById("pins-section");
     let pinsHtml = "";
     if (favSquares.length > 0) {
-      pinsHtml += `<div class="pin-grid">${favSquares
+      pinsHtml += `<div class="pin-grid" id="pins-fav-zone">${favSquares
         .map(
           (t) => `
-        <button class="pin-square ${t.id === s.activeTabId ? "active" : ""}" data-tab="${t.id}" title="${esc(t.customName || t.title || t.url)}">
+        <button class="pin-square ${t.id === s.activeTabId ? "active" : ""}" data-tab="${t.id}" data-section="fav" title="${esc(t.customName || t.title || t.url)}">
           ${tabGlyphHtml(t)}
           ${sets.showPinUnreadCounts && t.unreadCount > 0 ? `<span class="pin-unread-dot"></span>` : ""}
         </button>`
@@ -405,10 +407,10 @@
         .join("")}</div>`;
     }
     if (pinRows.length > 0) {
-      pinsHtml += `<div class="pin-row-list">${pinRows
+      pinsHtml += `<div class="pin-row-list" id="pins-row-zone">${pinRows
         .map(
           (t) => `
-        <button class="pin-row-card ${t.id === s.activeTabId ? "active" : ""}" data-tab="${t.id}" title="${esc(t.customName || t.title || t.url)}">
+        <button class="pin-row-card ${t.id === s.activeTabId ? "active" : ""}" data-tab="${t.id}" data-section="pin" title="${esc(t.customName || t.title || t.url)}">
           ${tabGlyphHtml(t)}
           <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left">${esc(t.customName || t.title || "Pinned Tab")}</span>
           ${sets.showPinUnreadCounts && t.unreadCount > 0 ? `<span class="pin-unread-dot" style="position:static"></span>` : ""}
@@ -605,13 +607,57 @@
     });
     if (tabsEl && !tabsEl.dataset.dropBound) {
       tabsEl.dataset.dropBound = "1";
-      tabsEl.addEventListener("dragover", (e) => e.preventDefault());
+      tabsEl.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        if (!e.target.closest("[data-tab]")) tabsEl.classList.add("section-drop-active");
+      });
+      tabsEl.addEventListener("dragleave", () => tabsEl.classList.remove("section-drop-active"));
       tabsEl.addEventListener("drop", (e) => {
         e.preventDefault();
+        tabsEl.classList.remove("section-drop-active");
         try {
           const payload = JSON.parse(e.dataTransfer?.getData("text/plain") || "{}");
-          if (payload.kind === "tab" && payload.id) post({ type: "move_tab_to_group", tabId: payload.id, groupId: null });
-          else if (payload.kind === "group" && payload.id) post({ type: "nest_group", groupId: payload.id, parentId: null });
+          if (payload.kind === "tab" && payload.id) {
+            post({ type: "reorder_tab", tabId: payload.id, targetSection: "open" });
+          } else if (payload.kind === "group" && payload.id) {
+            post({ type: "nest_group", groupId: payload.id, parentId: null });
+          }
+        } catch (_) {}
+      });
+    }
+    const favZone = document.getElementById("pins-fav-zone");
+    if (favZone) {
+      favZone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        if (!e.target.closest("[data-tab]")) favZone.classList.add("section-drop-active");
+      });
+      favZone.addEventListener("dragleave", () => favZone.classList.remove("section-drop-active"));
+      favZone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        favZone.classList.remove("section-drop-active");
+        try {
+          const payload = JSON.parse(e.dataTransfer?.getData("text/plain") || "{}");
+          if (payload.kind === "tab" && payload.id) {
+            post({ type: "reorder_tab", tabId: payload.id, targetSection: "fav" });
+          }
+        } catch (_) {}
+      });
+    }
+    const rowZone = document.getElementById("pins-row-zone");
+    if (rowZone) {
+      rowZone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        if (!e.target.closest("[data-tab]")) rowZone.classList.add("section-drop-active");
+      });
+      rowZone.addEventListener("dragleave", () => rowZone.classList.remove("section-drop-active"));
+      rowZone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        rowZone.classList.remove("section-drop-active");
+        try {
+          const payload = JSON.parse(e.dataTransfer?.getData("text/plain") || "{}");
+          if (payload.kind === "tab" && payload.id) {
+            post({ type: "reorder_tab", tabId: payload.id, targetSection: "pin" });
+          }
         } catch (_) {}
       });
     }
@@ -619,7 +665,46 @@
       el.setAttribute("draggable", "true");
       el.addEventListener("dragstart", (e) => {
         e.stopPropagation();
+        requestAnimationFrame(() => el.classList.add("is-dragging"));
+        e.dataTransfer.effectAllowed = "move";
         e.dataTransfer?.setData("text/plain", JSON.stringify({ kind: "tab", id: el.dataset.tab }));
+      });
+      el.addEventListener("dragend", () => {
+        el.classList.remove("is-dragging");
+        document.querySelectorAll(".drag-over-above, .drag-over-below, .section-drop-active").forEach((x) => {
+          x.classList.remove("drag-over-above", "drag-over-below", "section-drop-active");
+        });
+      });
+      el.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const r = el.getBoundingClientRect();
+        const isAfter = el.classList.contains("pin-square")
+          ? e.clientX > r.left + r.width / 2
+          : e.clientY > r.top + r.height / 2;
+        el.classList.toggle("drag-over-above", !isAfter);
+        el.classList.toggle("drag-over-below", isAfter);
+      });
+      el.addEventListener("dragleave", () => {
+        el.classList.remove("drag-over-above", "drag-over-below");
+      });
+      el.addEventListener("drop", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const wasAfter = el.classList.contains("drag-over-below");
+        el.classList.remove("drag-over-above", "drag-over-below");
+        try {
+          const payload = JSON.parse(e.dataTransfer?.getData("text/plain") || "{}");
+          if (payload.kind === "tab" && payload.id && payload.id !== el.dataset.tab) {
+            post({
+              type: "reorder_tab",
+              tabId: payload.id,
+              targetTabId: el.dataset.tab,
+              position: wasAfter ? "after" : "before",
+              targetSection: el.dataset.section || null,
+            });
+          }
+        } catch (_) {}
       });
     });
     document.querySelectorAll("[data-open-url]").forEach((el) =>
@@ -786,23 +871,27 @@
         tbCenter.querySelector("#top-addr").onclick = () => openOmnibox(activeTab?.url || "");
       }
     } else {
+      const blockedCount = (activeTab && s.blockedCounts?.[activeTab.id]) || 0;
       tbLeft.innerHTML = `
         <button class="icon-btn" id="bar-fold" title="Fold Sidebar (Ctrl+S)">${icon("fold")}</button>
         <button class="icon-btn" id="bar-back" title="Back (Alt+Left)">${icon("back")}</button>
         <button class="icon-btn" id="bar-fwd" title="Forward (Alt+Right)">${icon("forward")}</button>
-        <button class="icon-btn" id="bar-rel" title="Reload (Ctrl+R)">${icon("reload")}</button>
+        <button class="icon-btn" id="bar-rel" title="${activeTab?.isLoading ? "Stop Loading" : "Reload (Ctrl+R)"}">${icon(activeTab?.isLoading ? "close" : "reload")}</button>
       `;
       tbLeft.querySelector("#bar-fold").onclick = () => post({ type: "toggle_sidebar_fold" });
       tbLeft.querySelector("#bar-back").onclick = () => post({ type: "trigger_command", commandId: "view.back" });
       tbLeft.querySelector("#bar-fwd").onclick = () => post({ type: "trigger_command", commandId: "view.forward" });
-      tbLeft.querySelector("#bar-rel").onclick = () => post({ type: "trigger_command", commandId: "view.reload" });
+      tbLeft.querySelector("#bar-rel").onclick = () => {
+        if (activeTab?.isLoading) post({ type: "stop_loading", tabId: activeTab.id });
+        else post({ type: "trigger_command", commandId: "view.reload" });
+      };
 
       const addrDisplay = activeTab?.url ? formatAtRestHtml(activeTab.url) : "Search or enter website…";
       tbCenter.innerHTML = `
         <div class="page-toolbar-pill" id="top-addr" title="Open Location (Ctrl+L)">
           <span class="addr-icon">${icon(activeTab?.url?.startsWith("https") ? "lock" : "search")}</span>
           <span class="addr-text">${addrDisplay}</span>
-          ${activeTab?.url ? `<button type="button" class="icon-btn" style="width:20px;height:20px" id="top-shield" title="Shield & Site Controls">${icon("shield")}</button>` : ""}
+          ${activeTab?.url ? `<button type="button" class="icon-btn" style="width:auto;padding:0 4px;height:20px" id="top-shield" title="Shield Ad & Tracker Blocker">${icon("shield")}${blockedCount > 0 ? `<span class="shield-count-pill">${blockedCount}</span>` : ""}</button>` : ""}
           <button type="button" class="icon-btn" style="width:20px;height:20px" id="top-split" title="Split View (Ctrl+Alt+N)">${icon("split")}</button>
         </div>`;
       tbCenter.querySelector("#top-addr").onclick = (e) => {
@@ -2933,6 +3022,7 @@
   function renderSiteCardModal(s, layer) {
     const activeTab = s.tabs.find((t) => t.id === s.activeTabId);
     const host = hostOf(activeTab?.url) || "Current Page";
+    const blockedCount = (activeTab && s.blockedCounts?.[activeTab.id]) || 0;
     const shieldOff = (s.settings.shieldDisabledHosts || []).some((h) => h.toLowerCase() === host.toLowerCase());
     const duskOff = (s.settings.duskDisabledHosts || []).some((h) => h.toLowerCase() === host.toLowerCase());
     layer.innerHTML = `
@@ -2942,7 +3032,7 @@
           <button class="icon-btn" id="sc-x">${icon("close")}</button>
         </div>
         <div class="card-group" style="margin:0">
-          <div class="card-row"><div><div class="card-label">Shield Tracker Blocker</div></div><button class="toggle ${s.settings.shieldEnabled && !shieldOff ? "on" : ""}" id="sc-shield"></button></div>
+          <div class="card-row"><div><div class="card-label">Shield Ad & Tracker Blocker</div><div class="card-sub">Blocked on this page: ${blockedCount} ads & trackers</div></div><button class="toggle ${s.settings.shieldEnabled && !shieldOff ? "on" : ""}" id="sc-shield"></button></div>
           <div class="card-row"><div><div class="card-label">Dusk Darkening for Site</div></div><button class="toggle ${!duskOff ? "on" : ""}" id="sc-dusk"></button></div>
           <div class="card-row"><div><div class="card-label">Hide Page Elements (Site Veil)</div></div><button class="btn" id="sc-veil">${s.curtainActive ? "Finish Picking" : "Pick Element…"}</button></div>
           <div class="card-row"><div><div class="card-label">Developer Tools</div></div><button class="btn" id="sc-dev">Open Inspector (F12)</button></div>

@@ -114,6 +114,9 @@ pub enum HostCommand {
         tab_id: Uuid,
         ignore_cache: bool,
     },
+    StopTabLoading {
+        tab_id: Uuid,
+    },
     SetTabMuted {
         tab_id: Uuid,
         muted: bool,
@@ -278,6 +281,7 @@ pub struct BrowserState {
     pub pane_rects: HashMap<Uuid, RectSpec>,
     pub modal_hides_tabs: bool,
     pub last_page_snapshots: HashMap<Uuid, (String, String, String)>,
+    pub tab_blocked_counts: HashMap<Uuid, u32>,
     pub sync_last_synced: Option<String>,
     pub sync_last_error: Option<String>,
     pub sync_other_devices: Vec<String>,
@@ -418,6 +422,7 @@ impl AppState {
             pane_rects: HashMap::new(),
             modal_hides_tabs: false,
             last_page_snapshots: HashMap::new(),
+            tab_blocked_counts: HashMap::new(),
             sync_last_synced: None,
             sync_last_error: None,
             sync_other_devices: Vec::new(),
@@ -618,6 +623,7 @@ impl AppState {
             "revealedCredentials": g.revealed_credentials,
             "trustedAgents": self.vault.get_trusted_agents(),
             "aiKeysConfigured": ai_keys_configured,
+            "blockedCounts": g.tab_blocked_counts,
             "aiMessages": g.ai_messages,
             "aiStreaming": g.ai_streaming,
             "aiStreamBuffer": g.ai_stream_buffer,
@@ -1950,9 +1956,77 @@ impl AppState {
                     let mut g = self.inner.write().unwrap();
                     if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == tid) {
                         t.group_id = gid;
+                        t.is_pinned = false;
+                        t.is_pin_row = false;
                     }
                     drop(g);
                     self.persist_snapshot();
+                    self.emit(HostCommand::SyncChromeUi);
+                }
+            }
+            "reorder_tab" => {
+                if let Some(tid) = msg.get("tabId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
+                    let target_id = msg.get("targetTabId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok());
+                    let after = msg.get("position").and_then(|v| v.as_str()) == Some("after");
+                    let target_section = msg.get("targetSection").and_then(|v| v.as_str());
+                    let mut g = self.inner.write().unwrap();
+                    if let Some(src_idx) = g.snapshot.tabs.iter().position(|t| t.id == tid) {
+                        let mut item = g.snapshot.tabs.remove(src_idx);
+                        match target_section {
+                            Some("fav") => {
+                                item.is_pinned = true;
+                                item.is_pin_row = false;
+                                item.pin_folder_id = None;
+                                item.group_id = None;
+                            }
+                            Some("pin") => {
+                                item.is_pinned = true;
+                                item.is_pin_row = true;
+                                item.pin_folder_id = None;
+                                item.group_id = None;
+                            }
+                            Some("open") => {
+                                item.is_pinned = false;
+                                item.is_pin_row = false;
+                                item.pin_folder_id = None;
+                                item.group_id = None;
+                            }
+                            _ => {}
+                        }
+                        if let Some(tgt_id) = target_id {
+                            if let Some(tgt_idx) = g.snapshot.tabs.iter().position(|t| t.id == tgt_id) {
+                                let tgt = &g.snapshot.tabs[tgt_idx];
+                                if target_section.is_none() {
+                                    item.is_pinned = tgt.is_pinned;
+                                    item.is_pin_row = tgt.is_pin_row;
+                                    item.group_id = tgt.group_id;
+                                    item.pin_folder_id = tgt.pin_folder_id;
+                                }
+                                let insert_at = if after { (tgt_idx + 1).min(g.snapshot.tabs.len()) } else { tgt_idx };
+                                g.snapshot.tabs.insert(insert_at, item);
+                            } else {
+                                g.snapshot.tabs.push(item);
+                            }
+                        } else {
+                            g.snapshot.tabs.push(item);
+                        }
+                    }
+                    drop(g);
+                    self.persist_snapshot();
+                    self.emit(HostCommand::SyncChromeUi);
+                }
+            }
+            "stop_loading" => {
+                let tid = msg
+                    .get("tabId")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                    .or_else(|| self.inner.read().unwrap().active_tab_id);
+                if let Some(tab_id) = tid {
+                    if let Some(t) = self.inner.write().unwrap().snapshot.tabs.iter_mut().find(|t| t.id == tab_id) {
+                        t.is_loading = false;
+                    }
+                    self.emit(HostCommand::StopTabLoading { tab_id });
                     self.emit(HostCommand::SyncChromeUi);
                 }
             }
@@ -3867,6 +3941,21 @@ impl AppState {
             &g.settings.shield_disabled_hosts,
         );
         (block, g.settings.send_global_privacy_control)
+    }
+
+    pub fn record_blocked_request(&self, tab_id: Uuid) {
+        let mut g = self.inner.write().unwrap();
+        let count = g.tab_blocked_counts.entry(tab_id).or_insert(0);
+        *count = count.saturating_add(1);
+        let c = *count;
+        drop(g);
+        if c == 1 || c % 5 == 0 {
+            self.emit(HostCommand::SyncChromeUi);
+        }
+    }
+
+    pub fn reset_blocked_count(&self, tab_id: Uuid) {
+        self.inner.write().unwrap().tab_blocked_counts.remove(&tab_id);
     }
 
     pub fn build_navigation_completed_script(&self, tab_id: Uuid, page_url: &str) -> String {
