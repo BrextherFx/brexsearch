@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Flat pure-white rounded-square squircle container with subtle 4px crisp edge -->
+  <rect x="44" y="44" width="936" height="936" rx="224" ry="224" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="4"/>
+
+  <!-- Centered black pill-shaped capsule -->
+  <rect x="192" y="362" width="640" height="300" rx="150" ry="150" fill="#111111"/>
+
+  <!-- Minimalist geometric white B positioned cleanly inside left side of pill capsule -->
+  <path fill="#FFFFFF" fill-rule="evenodd" d="
+    M 278 424
+    L 360 424
+    C 399 424 424 443 424 471
+    C 424 491 412 505 394 511
+    C 416 517 430 534 430 556
+    C 430 587 404 606 364 606
+    L 278 606
+    Z
+    M 304 448
+    L 304 501
+    L 356 501
+    C 382 501 397 490 397 474
+    C 397 458 382 448 356 448
+    Z
+    M 304 524
+    L 304 582
+    L 360 582
+    C 387 582 403 571 403 553
+    C 403 535 387 524 360 524
+    Z
+  "/>
+</svg>
