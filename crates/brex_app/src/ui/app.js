@@ -18,6 +18,9 @@
     omniboxIndex: 0,
     omniboxNavigated: false,
     omniboxReqId: 0,
+    omniboxTargetTabId: null,
+    omniboxNewTab: false,
+    welcomeStep: 0,
     switcherQuery: "",
     switcherIndex: 0,
     settingsCat: "general",
@@ -134,6 +137,8 @@
     keyboard: '<rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" y1="10" x2="6.01" y2="10"/><line x1="10" y1="10" x2="10.01" y2="10"/><line x1="14" y1="10" x2="14.01" y2="10"/><line x1="18" y1="10" x2="18.01" y2="10"/><line x1="7" y1="14" x2="17" y2="14"/>',
     eye: '<path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/>',
     check: '<polyline points="20 6 9 17 4 12"/>',
+    home: '<path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
+    arrowUp: '<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>',
     importIcon: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
   };
 
@@ -211,8 +216,8 @@
     if (!f) {
       return badge.replace("display:none", "display:inline-flex");
     }
-    const onErr = `if(!this.dataset.s2&&'${esc(s2)}'){this.dataset.s2='1';this.src='${esc(s2)}';}else{this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';}`;
-    return `<img class="tab-fav" style="width:${size}px;height:${size}px" src="${esc(f)}" alt="" onerror="${onErr}"/>${badge}`;
+    const onErr = `if(!this.dataset.usedS2&&this.dataset.s2){this.dataset.usedS2='1';this.src=this.dataset.s2;}else{this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';}`;
+    return `<img class="tab-fav" style="width:${size}px;height:${size}px" src="${esc(f)}" data-s2="${esc(s2)}" alt="" onerror="${onErr}"/>${badge}`;
   }
 
   function arcProgressBarHtml(completedBytes, totalBytes, dlState) {
@@ -235,15 +240,7 @@
     if (!msg) return;
     if (msg.type === "hover_link") {
       if (state.s) {
-        const prevHad = Boolean(state.s.hoveredLink);
         state.s.hoveredLink = msg.href || "";
-        const lb = document.getElementById("link-bubble");
-        const showL = Boolean(state.s.hoveredLink && state.s.settings?.showHoveredLinkBubble);
-        if (lb) {
-          lb.classList.toggle("hidden", !showL);
-          if (showL) lb.textContent = state.s.hoveredLink;
-        }
-        if (prevHad !== Boolean(msg.href)) scheduleGeometrySync();
       }
       return;
     }
@@ -267,7 +264,8 @@
       return;
     }
     if (msg.type === "ui_action") {
-      if (msg.action === "open_omnibox") openOmnibox();
+      if (msg.action === "open_omnibox") openOmnibox("", { newTab: Boolean(msg.newTab) });
+      else if (msg.action === "open_split_search") openOmnibox("", { targetTabId: msg.tabId });
       else if (msg.action === "open_switcher") openModal("switcher");
       else if (msg.action === "close_modals") closeAllModals();
       return;
@@ -334,6 +332,7 @@
     const folded = s.sidebarFolded && !s.sidebarRevealed;
     sidebar.classList.toggle("folded", folded);
     sidebar.classList.toggle("slide-column", Boolean(sets.slideColumn));
+    sidebar.classList.toggle("glass-footer-home-mode", Boolean(sets.sidebarFooterHomeBookmarks));
     document.getElementById("edge-reveal-zone").classList.toggle("hidden", !folded);
 
     renderSidebar(s);
@@ -735,6 +734,29 @@
       el.addEventListener("click", () => post({ type: "navigate", input: el.dataset.openUrl, newTab: true }))
     );
 
+    // Image 5 optional Bottom-Left Home & Bookmarks Shortcuts + Space Dots + Footer Tools
+    const leftNav = document.getElementById("footer-left-nav");
+    if (leftNav) {
+      const showQuick = Boolean(sets.sidebarFooterHomeBookmarks);
+      leftNav.classList.toggle("hidden", !showQuick);
+      if (showQuick) {
+        const isHomeActive = Boolean(activeTab && !activeTab.url);
+        const isBmActive = Boolean(activeTab && (activeTab.url === "search://bookmarks" || activeTab.internalPage === "bookmarks"));
+        leftNav.innerHTML = `
+          <button type="button" class="footer-quick-btn ${isHomeActive ? "active" : ""}" id="btn-footer-home" title="Home">${icon("home")}</button>
+          <button type="button" class="footer-quick-btn ${isBmActive ? "active" : ""}" id="btn-footer-bm" title="Bookmarks">${icon("bookmark")}</button>
+        `;
+        leftNav.querySelector("#btn-footer-home").onclick = () => {
+          post({ type: "navigate", input: "", newTab: false, targetTabId: activeTab?.id });
+        };
+        leftNav.querySelector("#btn-footer-bm").onclick = () => {
+          post({ type: "navigate", input: "search://bookmarks", newTab: false });
+        };
+      } else {
+        leftNav.innerHTML = "";
+      }
+    }
+
     // Space Dots + Crisp SVG Footer Tools
     const dotsEl = document.getElementById("space-dots");
     dotsEl.innerHTML =
@@ -1012,13 +1034,21 @@
 
     const url = activeTab?.url || "";
     const internal = activeTab?.internalPage || "none";
+    const activeSplit = activeTab?.splitId
+      ? (s.splits || []).find((sp) => sp.id === activeTab.splitId && sp.tabIds.length > 1)
+      : null;
     const loadTrack = document.getElementById("stage-loading-track");
     const errEl = document.getElementById("stage-error-card");
     if (loadTrack) {
       loadTrack.classList.toggle("hidden", !isLiveTabLoading(activeTab));
     }
 
-    if (!url) {
+    if (activeSplit) {
+      homeEl.classList.add("hidden");
+      intEl.classList.add("hidden");
+      errEl?.classList.add("hidden");
+      renderSplitChrome(s, activeTab);
+    } else if (!url) {
       intEl.classList.add("hidden");
       splitEl.classList.add("hidden");
       errEl?.classList.add("hidden");
@@ -1079,6 +1109,7 @@
 
   const HOME_THEMES = [
     ["off", "Clean / Off", "#1e293b"],
+    ["horizonBlue", "Horizon Blue", "#1d4ed8"],
     ["northernLights", "Northern Lights", "#22d3ee"],
     ["auroraMesh", "Aurora Mesh", "#6366f1"],
     ["alpineDawn", "Alpine Dawn", "#f59e0b"],
@@ -1116,6 +1147,9 @@
     }
     if (t === "auroraMesh") {
       return `<div class="home-backdrop-svg" style="opacity:${op};background:radial-gradient(60% 55% at 22% 24%,rgba(56,189,248,0.45),transparent 65%),radial-gradient(55% 60% at 78% 28%,rgba(168,85,247,0.42),transparent 68%),radial-gradient(65% 55% at 52% 84%,rgba(16,185,129,0.34),transparent 70%),#090d16"></div>`;
+    }
+    if (t === "horizonBlue") {
+      return `<div class="home-backdrop-svg" style="opacity:${op};background:radial-gradient(92% 55% at 50% 106%,rgba(232,242,255,0.92) 0%,rgba(104,160,255,0.62) 28%,transparent 64%),radial-gradient(75% 60% at 50% 62%,rgba(29,78,216,0.78),transparent 75%),linear-gradient(180deg,#030712 0%,#081744 45%,#1d4ed8 80%,#dbeafe 100%)"></div>`;
     }
     if (t === "paperEditorial") {
       return `<div class="home-backdrop-svg" style="opacity:${op};background-image:radial-gradient(rgba(148,163,184,0.22) 1px,transparent 1px);background-size:22px 22px"></div>`;
@@ -1200,6 +1234,91 @@
     }
 
     const bmPills = (s.bookmarks?.children || []).filter((b) => b.url).slice(0, 8);
+    const engLabel = ENGINE_LABELS[sets.searchEngine] || sets.searchEngine || "Google";
+
+    if (effectiveTheme === "horizonBlue") {
+      el.innerHTML = `
+        ${buildHomeBackdropHtml(effectiveSets)}
+        <div class="home-content home-hero-horizon">
+          <button type="button" class="horizon-announce-pill" id="btn-home-setup-pill">
+            <span>BrexSearch ${esc(s.version || "1.0.32")} · Glass &amp; Privacy</span>
+            <span class="horizon-announce-link">Setup Guide &rsaquo;</span>
+          </button>
+          <h1 class="horizon-title">
+            Search the web
+            <span class="horizon-title-sub">without clutter or tracking.</span>
+          </h1>
+          <p class="horizon-desc">
+            Switch between Spaces cleanly, split pages side-by-side with live Search, and browse inside a native Rust glass shell.
+          </p>
+          <div class="home-composer-card" id="home-omnibox-trigger">
+            <input id="home-input" class="home-composer-input" placeholder="Search ${esc(engLabel)}, enter a website URL, or >command…" value="${esc(typedDraft)}" autocomplete="off" />
+            <div class="home-composer-foot">
+              <div class="home-composer-tags">
+                <button type="button" class="home-composer-chip" data-home-quick="search://bookmarks">Bookmarks</button>
+                <button type="button" class="home-composer-chip" data-home-quick="search://history">History</button>
+                <button type="button" class="home-composer-chip" id="home-hero-split-btn">Split Search</button>
+              </div>
+              <button type="button" class="home-composer-submit" id="home-go-btn" title="Search">${icon("arrowUp")}</button>
+            </div>
+          </div>
+          ${
+            sets.showHomeSiteTiles && pills.length > 0
+              ? `<div class="home-tiles-group" style="margin-top:6px">
+                  <div class="home-tiles-wrap">
+                    ${pills
+                      .map(
+                        (p) => `<button class="home-tile-pill" data-home-url="${esc(p.url)}" title="${esc(p.url)}">
+                          ${renderFaviconImg(p.url, p.label, 14)}
+                          <span>${esc(p.label)}</span>
+                        </button>`
+                      )
+                      .join("")}
+                  </div>
+                </div>`
+              : ""
+          }
+        </div>
+        <button class="home-theme-corner" id="btn-home-theme" title="Customize Home Theme">
+          <span class="home-theme-dot" style="background:${activeThemeEntry[2]}"></span>
+          <span>${esc(activeThemeEntry[1])}</span>
+        </button>
+      `;
+
+      const inp = el.querySelector("#home-input");
+      const trigger = el.querySelector("#home-omnibox-trigger");
+      trigger.addEventListener("mousedown", (e) => {
+        if (e.target.closest("#home-go-btn, .home-composer-chip")) return;
+        if (sets.floatingNewTabField) {
+          e.preventDefault();
+          openOmnibox(inp.value);
+        }
+      });
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && inp.value.trim()) {
+          post({ type: "navigate", input: inp.value, shift: e.shiftKey });
+        }
+      });
+      el.querySelector("#home-go-btn").addEventListener("click", () => {
+        if (inp.value.trim()) post({ type: "navigate", input: inp.value, shift: false });
+        else openOmnibox("");
+      });
+      el.querySelector("#btn-home-setup-pill")?.addEventListener("click", () => {
+        state.welcomeStep = 0;
+        openModal("welcome");
+      });
+      el.querySelector("#home-hero-split-btn")?.addEventListener("click", () => {
+        post({ type: "create_split" });
+      });
+      el.querySelectorAll("[data-home-quick]").forEach((b) =>
+        b.addEventListener("click", () => post({ type: "navigate", input: b.dataset.homeQuick }))
+      );
+      el.querySelectorAll("[data-home-url]").forEach((b) =>
+        b.addEventListener("click", () => post({ type: "navigate", input: b.dataset.homeUrl }))
+      );
+      el.querySelector("#btn-home-theme").addEventListener("click", () => openModal("themesdrawer"));
+      return;
+    }
 
     el.innerHTML = `
       ${buildHomeBackdropHtml(effectiveSets)}
@@ -1298,14 +1417,41 @@
     const sizes = split.sizes.length === split.tabIds.length ? split.sizes : split.tabIds.map(() => 1 / split.tabIds.length);
     const stageW = document.getElementById("stage-slot").clientWidth;
     const stageH = document.getElementById("stage-slot").clientHeight;
+    const engLabel = ENGINE_LABELS[s.settings.searchEngine] || s.settings.searchEngine || "Google";
 
     let accX = 0;
     let html = "";
     split.tabIds.forEach((tid, idx) => {
       const w = Math.round(sizes[idx] * stageW);
+      const paneTab = s.tabs.find((t) => t.id === tid);
       const isFocused = (split.focusedTabId || activeTab.id) === tid;
       if (isFocused) {
         html += `<div class="split-focus-ring" style="left:${accX + 1}px;top:1px;width:${Math.max(40, w - 6)}px;height:${Math.max(40, stageH - 2)}px"></div>`;
+      }
+      if (paneTab && !paneTab.url) {
+        const left = accX + (idx > 0 ? 6 : 2);
+        const pw = Math.max(120, w - (idx > 0 ? 10 : 6));
+        const ph = Math.max(120, stageH - 8);
+        html += `
+          <div class="split-empty-pane" data-split-pane="${tid}" style="left:${left}px;top:4px;width:${pw}px;height:${ph}px">
+            <div class="split-pane-close-bar">
+              <button type="button" class="btn" style="height:26px;font-size:11px;padding:0 10px" data-split-close="${tid}">Close Split</button>
+            </div>
+            <div style="font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:var(--text-muted)">Split View &middot; Pane ${idx + 1}</div>
+            <div class="split-pane-search-card" data-split-search-box="${tid}">
+              <div class="split-pane-search-row">
+                <span class="addr-icon">${icon("search")}</span>
+                <input class="split-pane-input" data-split-input="${tid}" placeholder="Search ${esc(engLabel)}, enter URL, or >command…" autocomplete="off" />
+                <span class="omni-badge">${esc(engLabel)}</span>
+              </div>
+            </div>
+            <div class="split-pane-chips">
+              <button type="button" class="home-tile-pill" data-split-go="${tid}" data-url="https://www.google.com">Google</button>
+              <button type="button" class="home-tile-pill" data-split-go="${tid}" data-url="https://github.com">GitHub</button>
+              <button type="button" class="home-tile-pill" data-split-go="${tid}" data-url="https://www.youtube.com">YouTube</button>
+              <button type="button" class="home-tile-pill" data-split-go="${tid}" data-url="https://en.wikipedia.org">Wikipedia</button>
+            </div>
+          </div>`;
       }
       accX += w;
       if (idx < split.tabIds.length - 1) {
@@ -1313,6 +1459,36 @@
       }
     });
     splitEl.innerHTML = html;
+
+    splitEl.querySelectorAll("[data-split-close]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        post({ type: "close_split_pane", tabId: btn.dataset.splitClose });
+      });
+    });
+    splitEl.querySelectorAll("[data-split-search-box]").forEach((box) => {
+      const tid = box.dataset.splitSearchBox;
+      const inp = box.querySelector("[data-split-input]");
+      inp?.addEventListener("focus", () => {
+        post({ type: "select_tab", tabId: tid });
+      });
+      box.addEventListener("mousedown", (e) => {
+        if (s.settings.floatingNewTabField && !e.target.closest("button")) {
+          e.preventDefault();
+          openOmnibox(inp?.value || "", { targetTabId: tid });
+        }
+      });
+      inp?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && inp.value.trim()) {
+          post({ type: "navigate", input: inp.value.trim(), targetTabId: tid, shift: e.shiftKey });
+        }
+      });
+    });
+    splitEl.querySelectorAll("[data-split-go]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        post({ type: "navigate", input: btn.dataset.url, targetTabId: btn.dataset.splitGo });
+      });
+    });
 
     splitEl.querySelectorAll("[data-gutter]").forEach((gut) => {
       gut.addEventListener("mousedown", (ev) => {
@@ -1666,6 +1842,10 @@
             <div><div class="card-label">BrexSearch Updates</div><div class="card-sub">Current version ${esc(s.version)}</div></div>
             <button class="btn" id="st-chk-upd">Check for Updates</button>
           </div>
+          <div class="card-row">
+            <div><div class="card-label">Setup &amp; Interactive Tutorial</div><div class="card-sub">Walk through theme, glass popup, Space profiles, Shield, and shortcuts step by step.</div></div>
+            <button class="btn btn-primary" id="st-run-welcome">Open Setup Wizard</button>
+          </div>
         </div>`;
     } else if (c === "appearance") {
       const tabLayoutThumb = (id, label, inner) => `
@@ -1728,6 +1908,9 @@
           ${toggleRow("Show how far you've read", "The tab you're on fills with grey as you scroll down", sets.showReadingProgress, "showReadingProgress", "reader")}
           ${toggleRow("Tabs give when pressed", "A tab sinks a little under the pointer, as in Arc", sets.tabsGiveOnPress, "tabsGiveOnPress", "check")}
           ${toggleRow("Show the bookmarks bar", "Your bookmarks in a row above the page", sets.showBookmarksBar, "showBookmarksBar", "bookmark")}
+          ${toggleRow("Sidebar footer Home & Bookmarks", "Frosted glass sidebar with quick Home & Bookmarks buttons in the bottom-left corner", sets.sidebarFooterHomeBookmarks, "sidebarFooterHomeBookmarks", "home")}
+          ${toggleRow("New Tab opens glass Search popup", "Clicking + New Tab or pressing Ctrl+T opens the floating glass Omnibox directly", sets.newTabOpensOmnibox, "newTabOpensOmnibox", "search")}
+          ${toggleRow("Split Screen opens Search prompt", "Opening a new split pane shows a Search box ready for your second site", sets.splitOpensSearch, "splitOpensSearch", "split")}
         </div>
 
         <div class="settings-group-header">${icon("settings")}<span>THEME & EXTRAS</span></div>
@@ -1952,6 +2135,10 @@
     el.querySelector("#st-pick-sync")?.addEventListener("click", () => post({ type: "choose_sync_folder" }));
     el.querySelector("#st-sync-now")?.addEventListener("click", () => post({ type: "sync_now" }));
     el.querySelector("#st-chk-upd")?.addEventListener("click", () => post({ type: "check_updates" }));
+    el.querySelector("#st-run-welcome")?.addEventListener("click", () => {
+      state.welcomeStep = 0;
+      openModal("welcome");
+    });
     el.querySelector("#st-arc-preset")?.addEventListener("click", () => post({ type: "apply_arc_preset" }));
     el.querySelector("#st-undo-arc")?.addEventListener("click", () => post({ type: "undo_arc_preset" }));
     el.querySelector("#st-open-pw")?.addEventListener("click", () => post({ type: "navigate", input: "search://passwords" }));
@@ -2253,13 +2440,15 @@
   }
 
   // Modal & Popover Controllers
-  function openOmnibox(prefill = "") {
-    if (Date.now() - state.lastModalClosedMs < 80 && !prefill) return;
+  function openOmnibox(prefill = "", opts = {}) {
+    if (Date.now() - state.lastModalClosedMs < 80 && !prefill && !opts.targetTabId && !opts.newTab) return;
     document.getElementById("overlay-layer").innerHTML = "";
     state.modal = "omnibox";
     state.omniboxQuery = prefill;
     state.omniboxNavigated = false;
     state.omniboxIndex = 0;
+    state.omniboxTargetTabId = opts.targetTabId || null;
+    state.omniboxNewTab = Boolean(opts.newTab);
     state.omniboxReqId++;
     post({ type: "omnibox_query", query: prefill, requestId: state.omniboxReqId });
     renderOverlay();
@@ -2288,6 +2477,8 @@
     state.modal = null;
     state.promptConfig = null;
     state.linkRulesDraft = null;
+    state.omniboxTargetTabId = null;
+    state.omniboxNewTab = false;
     state.contextMenuOpen = false;
     state.lastModalClosedMs = Date.now();
     document.getElementById("overlay-layer").innerHTML = "";
@@ -2408,6 +2599,16 @@
     scheduleGeometrySync();
   }
 
+  function dispatchOmniboxNavigation(input, shift = false) {
+    const payload = { type: "navigate", input, shift };
+    if (state.omniboxTargetTabId) {
+      payload.targetTabId = state.omniboxTargetTabId;
+    } else if (state.omniboxNewTab) {
+      payload.newTab = true;
+    }
+    post(payload);
+  }
+
   function executeOmniboxChoice(idx, shift = false) {
     const s = state.s;
     const items = state.omniboxResults || [];
@@ -2417,7 +2618,7 @@
     if (!q) {
       const it = items[idx];
       if (it?.target) {
-        post({ type: "navigate", input: it.target, shift });
+        dispatchOmniboxNavigation(it.target, shift);
         closeAllModals();
       }
       return;
@@ -2435,22 +2636,22 @@
       it.kind !== "search" &&
       it.subtitle !== "Open address"
     ) {
-      post({ type: "navigate", input: q, shift });
+      dispatchOmniboxNavigation(q, shift);
       closeAllModals();
       return;
     }
 
     if (!it) {
-      post({ type: "navigate", input: q, shift });
+      dispatchOmniboxNavigation(q, shift);
       closeAllModals();
       return;
     }
     if (it.kind === "command" && it.commandId) {
       post({ type: "trigger_command", commandId: it.commandId });
-    } else if ((it.kind === "openTab" || it.kind === "pinnedTab") && it.tabId) {
+    } else if ((it.kind === "openTab" || it.kind === "pinnedTab") && it.tabId && !state.omniboxTargetTabId) {
       post({ type: "select_tab", tabId: it.tabId });
     } else {
-      post({ type: "navigate", input: it.target, shift });
+      dispatchOmniboxNavigation(it.target, shift);
     }
     closeAllModals();
   }
@@ -2477,7 +2678,7 @@
              <span>Type a website, search query, <code>gh repo</code>, or <code>&gt;command</code></span>
            </div>`;
       listEl.querySelector("[data-omni-go]")?.addEventListener("click", (e) => {
-        post({ type: "navigate", input: q, shift: e.shiftKey });
+        dispatchOmniboxNavigation(q, e.shiftKey);
         closeAllModals();
       });
       return;
@@ -2508,12 +2709,17 @@
 
   function renderOmniboxModal(s, layer) {
     const engName = ENGINE_LABELS[s.settings.searchEngine] || s.settings.searchEngine;
+    const ph = state.omniboxTargetTabId
+      ? `Search for Split Pane (${engName}), enter URL, or >command…`
+      : state.omniboxNewTab
+        ? `Open New Tab with ${engName}, URL, gh repo, or >command…`
+        : `Search ${engName}, enter URL, gh repo, or >command…`;
     if (!layer.querySelector("#omni-card")) {
       layer.innerHTML = `
         <div class="omnibox-card" id="omni-card">
           <div class="omnibox-input-row">
             <span class="addr-icon">${icon("search")}</span>
-            <input id="omni-input" class="omnibox-input" placeholder="Search ${esc(engName)}, enter URL, gh repo, or >command…" value="${esc(state.omniboxQuery)}" autocomplete="off" />
+            <input id="omni-input" class="omnibox-input" placeholder="${esc(ph)}" value="${esc(state.omniboxQuery)}" autocomplete="off" />
             <span class="omni-badge" id="omni-engine-badge">${esc(engName)}</span>
           </div>
           <div class="omnibox-results" id="omni-list"></div>
@@ -3088,6 +3294,7 @@
       ["Bring Things Over…", "", "__nav:search://importing", "importIcon"],
       ["Export as PDF…", "", "file.exportPDF", "link"],
       ["What's New…", "", "about.notes", "ai"],
+      ["Setup & Tutorial Wizard…", "", "__modal:welcome", "ai"],
       ["Load Demo Sidebar Items", "", "__msg:load_demo_workspace", "folder"],
       ["Meetings & Split Presets…", "", "__modal:workspacehub", "split"],
       ["Decks Studio…", "", "__modal:decks", "reader"],
@@ -3218,70 +3425,185 @@
   function renderWelcomeModal(s, layer) {
     const sets = s.settings;
     const isLight = document.documentElement.dataset.look === "light";
-    const statusMessages = [
-      "Tailoring your workspace",
-      "Optimizing native Win32 performance",
-      "Loading Spaces & Shield defaults",
-      "Ready for focused browsing",
-    ];
-    let msgIdx = state.welcomeMsgIdx || 0;
     if (state.welcomeTimer) {
       clearInterval(state.welcomeTimer);
       state.welcomeTimer = null;
     }
-    layer.innerHTML = `<div class="modal-card" style="width:min(480px,92vw);border-radius:14px">
-      <div class="welcome-stack">
-        <div class="welcome-squircle" style="color:var(--text-primary)">${LOGOMARK_SVG.replace("<svg ", '<svg style="width:54px;height:25px" ')}</div>
-        <h2 style="font:700 24px/1.15 var(--font-ui);letter-spacing:-0.02em">Time for a calmer web.</h2>
-        <div class="welcome-status-pill" id="wel-status">${esc(statusMessages[msgIdx])}</div>
-        <div style="width:min(256px,82%);margin:4px 0 8px">
-          <div class="arc-progress-track"><div class="arc-progress-fill" id="wel-prog" style="width:100%"></div></div>
-        </div>
-        <p style="font-size:12.5px;color:var(--text-secondary);max-width:390px;line-height:1.5">
-          BrexSearch brings Spaces, Split Panes, Shield privacy, and bring-your-own AI to a fast native Rust shell on Windows.
+    const step = Math.max(0, Math.min(4, state.welcomeStep || 0));
+    const stepNames = ["1. Look", "2. Glass & Bar", "3. Spaces", "4. Shield & AI", "5. Tour"];
+    const pct = Math.round(((step + 1) / stepNames.length) * 100);
+
+    let stepBody = "";
+    if (step === 0) {
+      stepBody = `
+        <h2 style="font:700 22px/1.15 var(--font-ui);letter-spacing:-0.02em">Welcome to BrexSearch</h2>
+        <p style="font-size:12.5px;color:var(--text-secondary);max-width:440px;line-height:1.5">
+          Let's tailor your fast native Windows browser in 5 quick steps. Pick your window theme, hero style, or import bookmarks from your previous browser.
         </p>
-        <div class="welcome-look-row">
-          <button class="btn ${!isLight ? "btn-primary" : ""}" id="wel-look-dark" style="justify-content:center">Midnight Dark</button>
-          <button class="btn ${isLight ? "btn-primary" : ""}" id="wel-look-light" style="justify-content:center">GhostWhite Light</button>
+        <div class="welcome-look-row" style="width:100%;max-width:420px">
+          <button type="button" class="btn ${!isLight ? "btn-primary" : ""}" id="wel-look-dark" style="justify-content:center;height:34px">Midnight Dark</button>
+          <button type="button" class="btn ${isLight ? "btn-primary" : ""}" id="wel-look-light" style="justify-content:center;height:34px">GhostWhite Light</button>
         </div>
-        <div class="row gap-6" style="flex-wrap:wrap;justify-content:center;margin:2px 0 6px">
-          <button class="btn" id="wel-import">Import Browsers…</button>
-          <button class="btn" id="wel-arc">Arc Sidebar Preset</button>
-          <button class="btn" id="wel-default">Set Default Browser</button>
+        <div class="wizard-feature-grid">
+          <button type="button" class="wizard-feature-tile" id="wel-horizon" style="cursor:pointer;border-color:${sets.homeTheme === "horizonBlue" ? "var(--accent)" : "var(--border-subtle)"}">
+            <strong style="font-size:12.5px">Horizon Blue Hero ${sets.homeTheme === "horizonBlue" ? "✓" : ""}</strong>
+            <span style="font-size:11px;color:var(--text-muted)">Vibrant indigo horizon + clean white composer card on New Tab</span>
+          </button>
+          <button type="button" class="wizard-feature-tile" id="wel-import" style="cursor:pointer">
+            <strong style="font-size:12.5px">Import Browsers…</strong>
+            <span style="font-size:11px;color:var(--text-muted)">Bring bookmarks, favorites &amp; folders from Chrome, Edge, or Arc</span>
+          </button>
+        </div>`;
+    } else if (step === 1) {
+      stepBody = `
+        <h2 style="font:700 20px/1.15 var(--font-ui)">Glass Popups, Split Search &amp; Footer</h2>
+        <p style="font-size:12.5px;color:var(--text-secondary);max-width:460px;line-height:1.5">
+          Choose how + New Tab, Split View, and your frosted sidebar behave every day.
+        </p>
+        <div class="card-group" style="width:100%;margin:4px 0;text-align:left">
+          <div class="card-row">
+            <div><div class="card-label">New Tab opens glass Search popup</div><div class="card-sub">Pressing + New Tab or Ctrl+T opens a smoked frosted search box right away.</div></div>
+            <button type="button" class="toggle ${sets.newTabOpensOmnibox ? "on" : ""}" id="wel-tog-omni-nt"></button>
+          </div>
+          <div class="card-row">
+            <div><div class="card-label">Split Screen prompts Search</div><div class="card-sub">Opening Split View opens an interactive Search pane for the second website.</div></div>
+            <button type="button" class="toggle ${sets.splitOpensSearch ? "on" : ""}" id="wel-tog-split-search"></button>
+          </div>
+          <div class="card-row">
+            <div><div class="card-label">Sidebar footer Home &amp; Bookmarks</div><div class="card-sub">Frosted translucent sidebar with quick Home &amp; Bookmarks buttons at bottom-left.</div></div>
+            <button type="button" class="toggle ${sets.sidebarFooterHomeBookmarks ? "on" : ""}" id="wel-tog-sb-footer"></button>
+          </div>
+          <div class="card-row">
+            <div><div class="card-label">Arc-style Sidebar Preset</div><div class="card-sub">Left sidebar, Peek links on Shift+Click, and floating picture-in-picture video.</div></div>
+            <button type="button" class="btn" id="wel-arc">Apply Preset</button>
+          </div>
+        </div>`;
+    } else if (step === 2) {
+      stepBody = `
+        <h2 style="font:700 20px/1.15 var(--font-ui)">Spaces, Color Dial &amp; Tab Groups</h2>
+        <p style="font-size:12.5px;color:var(--text-secondary);max-width:460px;line-height:1.5">
+          Keep Work and Personal cleanly separated. Click the Space pill at the top-left of your sidebar anytime to spin the color dial (1–11), drag tabs onto folders to nest Tab Groups, or route links automatically via Link Rules.
+        </p>
+        <div class="wizard-feature-grid">
+          <div class="wizard-feature-tile">
+            <strong style="font-size:12.5px">Favorite Grid + Wide Pins</strong>
+            <span style="font-size:11px;color:var(--text-muted)">Click the + tile above your sidebar to pin up to 12 Favorite boxes, or right-click any tab to pin as a row.</span>
+          </div>
+          <div class="wizard-feature-tile">
+            <strong style="font-size:12.5px">Nested Groups &amp; Link Rules</strong>
+            <span style="font-size:11px;color:var(--text-muted)">Drag a Tab Group into another group to nest it, and click the link icon to auto-route GitHub/Notion links.</span>
+          </div>
         </div>
-        <div class="row" style="width:100%;justify-content:flex-end;margin-top:4px">
-          <button class="btn btn-primary" id="wel-start" style="height:34px;padding:0 18px">Start Browsing</button>
+        <button type="button" class="btn" id="wel-demo" style="margin-top:2px">Load Sample Favorites, Folder &amp; Group</button>`;
+    } else if (step === 3) {
+      stepBody = `
+        <h2 style="font:700 20px/1.15 var(--font-ui)">Built-in Ad Blocker &amp; AI Assistant</h2>
+        <p style="font-size:12.5px;color:var(--text-secondary);max-width:460px;line-height:1.5">
+          BrexSearch ships with Shield tracker blocking, Dusk darkening for bright pages, and an integrated page-aware AI Assistant (using encrypted Windows DPAPI key storage).
+        </p>
+        <div class="card-group" style="width:100%;margin:4px 0;text-align:left">
+          <div class="card-row">
+            <div><div class="card-label">Shield Privacy &amp; Ad Blocker</div><div class="card-sub">Block trackers and ad scripts cleanly per site.</div></div>
+            <button type="button" class="toggle ${sets.shieldEnabled ? "on" : ""}" id="wel-tog-shield"></button>
+          </div>
+          <div class="card-row">
+            <div><div class="card-label">Dusk Dark Mode on Bright Pages</div><div class="card-sub">Automatically softens glaring white websites in dark mode.</div></div>
+            <button type="button" class="toggle ${sets.darkenLightPages ? "on" : ""}" id="wel-tog-dusk"></button>
+          </div>
+          <div class="card-row">
+            <div><div class="card-label">AI Assistant Side Panel</div><div class="card-sub">Summarize pages or ask questions with Local AI, Gemini, OpenAI, or Claude.</div></div>
+            <button type="button" class="btn" id="wel-ai-settings">Configure AI Keys</button>
+          </div>
+        </div>`;
+    } else {
+      stepBody = `
+        <h2 style="font:700 20px/1.15 var(--font-ui)">Quick Tour &amp; Power Shortcuts</h2>
+        <p style="font-size:12.5px;color:var(--text-secondary);max-width:460px;line-height:1.5">
+          You're all set! Keep these quick gestures handy (you can re-open this Setup Wizard anytime from the menu or Settings &rsaquo; General).
+        </p>
+        <div class="wizard-feature-grid">
+          <div class="wizard-feature-tile"><span class="wizard-shortcut-kbd">Ctrl + L / Ctrl + T</span><strong style="font-size:12px">Frosted Glass Omnibox</strong><span style="font-size:11px;color:var(--text-muted)">Jump to tabs, search, or run &gt;commands</span></div>
+          <div class="wizard-feature-tile"><span class="wizard-shortcut-kbd">Shift + Click</span><strong style="font-size:12px">Quick Link Peek</strong><span style="font-size:11px;color:var(--text-muted)">Preview links cleanly without leaving your page</span></div>
+          <div class="wizard-feature-tile"><span class="wizard-shortcut-kbd">Alt + Click / Ctrl+Alt+N</span><strong style="font-size:12px">Instant Split Search</strong><span style="font-size:11px;color:var(--text-muted)">Compare docs or videos side-by-side</span></div>
+          <div class="wizard-feature-tile"><span class="wizard-shortcut-kbd">Ctrl + S</span><strong style="font-size:12px">Fold / Reveal Sidebar</strong><span style="font-size:11px;color:var(--text-muted)">Focus edge-to-edge whenever you want</span></div>
+        </div>
+        <button type="button" class="btn" id="wel-default">Set BrexSearch as Default Browser</button>`;
+    }
+
+    layer.innerHTML = `<div class="modal-card wizard-card">
+      <div class="wizard-stepper">
+        ${stepNames.map((nm, i) => `<button type="button" class="wizard-step-pill ${i === step ? "active" : i < step ? "done" : ""}" data-wiz-step="${i}">${nm}</button>`).join("")}
+      </div>
+      <div class="arc-progress-track" style="margin-bottom:14px"><div class="arc-progress-fill" id="wel-prog" style="width:${pct}%"></div></div>
+      <div class="welcome-stack" style="gap:12px">
+        <div class="welcome-squircle" style="width:46px;height:46px;border-radius:12px;color:var(--text-primary)">${LOGOMARK_SVG.replace("<svg ", '<svg style="width:36px;height:17px" ')}</div>
+        ${stepBody}
+        <div class="row" style="width:100%;justify-content:space-between;margin-top:8px;padding-top:10px;border-top:1px solid var(--border-subtle)">
+          <div class="row gap-6">
+            ${step > 0 ? `<button type="button" class="btn" id="wel-prev">Back</button>` : `<button type="button" class="btn" id="wel-skip">Skip Setup</button>`}
+          </div>
+          <div class="row gap-8">
+            <span style="font-size:11px;color:var(--text-muted)">Step ${step + 1} of ${stepNames.length}</span>
+            ${
+              step < stepNames.length - 1
+                ? `<button type="button" class="btn btn-primary" id="wel-next" style="height:32px;padding:0 16px">Next &rsaquo;</button>`
+                : `<button type="button" class="btn btn-primary" id="wel-start" style="height:32px;padding:0 18px">Start Browsing</button>`
+            }
+          </div>
         </div>
       </div>
     </div>`;
-    state.welcomeTimer = setInterval(() => {
-      const el = layer.querySelector("#wel-status");
-      if (!el) {
-        clearInterval(state.welcomeTimer);
-        state.welcomeTimer = null;
-        return;
+
+    layer.querySelectorAll("[data-wiz-step]").forEach((b) =>
+      b.onclick = () => {
+        state.welcomeStep = Number(b.dataset.wizStep) || 0;
+        renderWelcomeModal(state.s || s, layer);
       }
-      msgIdx = (msgIdx + 1) % statusMessages.length;
-      state.welcomeMsgIdx = msgIdx;
-      el.textContent = statusMessages[msgIdx];
-    }, 2200);
-    layer.querySelector("#wel-look-dark").onclick = () => post({ type: "update_settings", patch: { look: "dark" } });
-    layer.querySelector("#wel-look-light").onclick = () => post({ type: "update_settings", patch: { look: "light" } });
-    layer.querySelector("#wel-import").onclick = () => {
+    );
+    layer.querySelector("#wel-prev")?.addEventListener("click", () => {
+      state.welcomeStep = Math.max(0, step - 1);
+      renderWelcomeModal(state.s || s, layer);
+    });
+    layer.querySelector("#wel-next")?.addEventListener("click", () => {
+      state.welcomeStep = Math.min(4, step + 1);
+      renderWelcomeModal(state.s || s, layer);
+    });
+    layer.querySelector("#wel-skip")?.addEventListener("click", () => {
+      post({ type: "update_settings", patch: { welcomed: true } });
+      closeAllModals();
+    });
+    layer.querySelector("#wel-start")?.addEventListener("click", () => {
+      post({ type: "update_settings", patch: { welcomed: true } });
+      closeAllModals();
+    });
+
+    // Step-specific controls
+    layer.querySelector("#wel-look-dark")?.addEventListener("click", () => post({ type: "update_settings", patch: { look: "dark" } }));
+    layer.querySelector("#wel-look-light")?.addEventListener("click", () => post({ type: "update_settings", patch: { look: "light" } }));
+    layer.querySelector("#wel-horizon")?.addEventListener("click", () => post({ type: "update_settings", patch: { homeTheme: "horizonBlue" } }));
+    layer.querySelector("#wel-import")?.addEventListener("click", () => {
       post({ type: "update_settings", patch: { welcomed: true } });
       post({ type: "navigate", input: "search://importing" });
       closeAllModals();
-    };
-    layer.querySelector("#wel-arc").onclick = () => {
-      post({ type: "apply_arc_preset" });
-      const el = layer.querySelector("#wel-status");
-      if (el) el.textContent = "Applied Arc sidebar & compact controls";
-    };
-    layer.querySelector("#wel-default").onclick = () => post({ type: "set_default_browser" });
-    layer.querySelector("#wel-start").onclick = () => {
+    });
+    layer.querySelector("#wel-tog-omni-nt")?.addEventListener("click", () => post({ type: "update_settings", patch: { newTabOpensOmnibox: !sets.newTabOpensOmnibox } }));
+    layer.querySelector("#wel-tog-split-search")?.addEventListener("click", () => post({ type: "update_settings", patch: { splitOpensSearch: !sets.splitOpensSearch } }));
+    layer.querySelector("#wel-tog-sb-footer")?.addEventListener("click", () => post({ type: "update_settings", patch: { sidebarFooterHomeBookmarks: !sets.sidebarFooterHomeBookmarks } }));
+    layer.querySelector("#wel-arc")?.addEventListener("click", () => post({ type: "apply_arc_preset" }));
+    layer.querySelector("#wel-demo")?.addEventListener("click", () => {
+      post({ type: "load_demo_workspace" });
+      const b = layer.querySelector("#wel-demo");
+      if (b) b.textContent = "Sample Items Added ✓";
+    });
+    layer.querySelector("#wel-tog-shield")?.addEventListener("click", () => post({ type: "update_settings", patch: { shieldEnabled: !sets.shieldEnabled } }));
+    layer.querySelector("#wel-tog-dusk")?.addEventListener("click", () => post({ type: "update_settings", patch: { darkenLightPages: !sets.darkenLightPages } }));
+    layer.querySelector("#wel-ai-settings")?.addEventListener("click", () => {
       post({ type: "update_settings", patch: { welcomed: true } });
+      state.settingsCat = "ai";
+      post({ type: "navigate", input: "search://settings" });
       closeAllModals();
-    };
+    });
+    layer.querySelector("#wel-default")?.addEventListener("click", () => post({ type: "set_default_browser" }));
     layer.onclick = (e) => {
       if (e.target === layer) closeAllModals();
     };
@@ -3426,7 +3748,7 @@
       if (!stage) return;
       const r = stage.getBoundingClientRect();
       const topTrim = s.findBarOpen ? Math.round(48 * dpr) : 0;
-      const botTrim = s.hoveredLink || s.transientToast ? Math.round(32 * dpr) : 0;
+      const botTrim = 0;
       const cardMode = s.settings.pageAsCard && (!s.isFullscreen || s.settings.keepCardInFullScreen);
       const borderInset = cardMode ? Math.round(1 * dpr) : 0;
       const stagePx = {
@@ -3437,22 +3759,26 @@
       };
       const panes = {};
       const activeTab = s.tabs.find((t) => t.id === s.activeTabId);
-      if (activeTab && activeTab.url && activeTab.internalPage === "none" && !activeTab.url.startsWith("search://")) {
+      const isLiveWeb = (t) => Boolean(t && t.url && t.internalPage === "none" && !t.url.startsWith("search://"));
+      if (activeTab) {
         const split = activeTab.splitId ? s.splits.find((sp) => sp.id === activeTab.splitId) : null;
         if (split && split.tabIds.length > 1) {
           const sizes = split.sizes.length === split.tabIds.length ? split.sizes : split.tabIds.map(() => 1 / split.tabIds.length);
           let curX = stagePx.x;
           split.tabIds.forEach((tid, i) => {
             const w = Math.round(sizes[i] * stagePx.width);
-            panes[tid] = {
-              x: curX + (i > 0 ? 4 : 0),
-              y: stagePx.y,
-              width: Math.max(80, w - (i > 0 ? 4 : 0) - (i < split.tabIds.length - 1 ? 4 : 0)),
-              height: stagePx.height,
-            };
+            const pt = s.tabs.find((t) => t.id === tid);
+            if (isLiveWeb(pt)) {
+              panes[tid] = {
+                x: curX + (i > 0 ? 4 : 0),
+                y: stagePx.y,
+                width: Math.max(80, w - (i > 0 ? 4 : 0) - (i < split.tabIds.length - 1 ? 4 : 0)),
+                height: stagePx.height,
+              };
+            }
             curX += w;
           });
-        } else {
+        } else if (isLiveWeb(activeTab)) {
           panes[activeTab.id] = stagePx;
         }
       }

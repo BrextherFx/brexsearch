@@ -63,6 +63,9 @@ pub struct AppSettings {
     pub glass_style: GlassStyle,
     pub glass_clear: f64,
     pub glass_grain: f64,
+    pub split_opens_search: bool,
+    pub new_tab_opens_omnibox: bool,
+    pub sidebar_footer_home_bookmarks: bool,
     pub liquid_glass_tab: bool,
     pub roomy_tabs: bool,
     pub buttons_at_top: bool,
@@ -431,6 +434,9 @@ impl Default for AppSettings {
             coding_agents_enabled: false,
             test_bench_enabled: false,
             opt_in_email_status: None,
+            split_opens_search: true,
+            new_tab_opens_omnibox: false,
+            sidebar_footer_home_bookmarks: false,
         }
     }
 }

@@ -235,7 +235,9 @@ impl WebViewHost {
                     return Ok(());
                 }
                 if let Some(environment) = env {
-                    host_clone.borrow_mut().env = Some(environment.clone());
+                    if let Ok(mut host) = host_clone.try_borrow_mut() {
+                        host.env = Some(environment.clone());
+                    }
                     Self::create_chrome_controller(&host_clone, &environment);
                 } else {
                     Self::show_webview2_missing_dialog(
@@ -968,7 +970,9 @@ impl WebViewHost {
                         let _ = tw.wv.ExecuteScript(
                             PCWSTR(h.as_ptr()),
                             &ExecuteScriptCompletedHandler::create(Box::new(move |res, out| {
-                                let tx = reply_opt.take().unwrap();
+                                let Some(tx) = reply_opt.take() else {
+                                    return Ok(());
+                                };
                                 if res.is_ok() {
                                     if let Ok(inner) = serde_json::from_str::<String>(&out) {
                                         if let Ok(v) = serde_json::from_str::<Value>(&inner) {
@@ -1058,7 +1062,9 @@ impl WebViewHost {
                         let _ = tw.wv.ExecuteScript(
                             PCWSTR(h.as_ptr()),
                             &ExecuteScriptCompletedHandler::create(Box::new(move |res, out| {
-                                let tx = reply_opt.take().unwrap();
+                                let Some(tx) = reply_opt.take() else {
+                                    return Ok(());
+                                };
                                 if res.is_ok() {
                                     if let Ok(inner) = serde_json::from_str::<String>(&out) {
                                         if let Ok(v) = serde_json::from_str::<Value>(&inner) {
@@ -1255,10 +1261,9 @@ impl WebViewHost {
                         if req.Uri(&mut uri_raw).is_ok() {
                             let req_url = take_pwstr(uri_raw);
                             let doc_url = host_net
-                                .borrow()
-                                .tabs
-                                .get(&tab_id)
-                                .map(|t| t.loaded_url.clone())
+                                .try_borrow()
+                                .ok()
+                                .and_then(|h| h.tabs.get(&tab_id).map(|t| t.loaded_url.clone()))
                                 .unwrap_or_default();
                             let doc_host = url::Url::parse(&doc_url)
                                 .ok()
@@ -1312,10 +1317,13 @@ impl WebViewHost {
                         }
                         if clean_u != raw_u {
                             let already = host_nav
-                                .borrow()
-                                .last_redirect_guard
-                                .get(&tab_id)
-                                .map(|prev| prev == &clean_u)
+                                .try_borrow()
+                                .ok()
+                                .and_then(|h| {
+                                    h.last_redirect_guard
+                                        .get(&tab_id)
+                                        .map(|prev| prev == &clean_u)
+                                })
                                 .unwrap_or(false);
                             if !already {
                                 if let Ok(mut hn) = host_nav.try_borrow_mut() {
@@ -1602,7 +1610,7 @@ impl WebViewHost {
                 &mut tok,
             );
 
-            // WebMessageReceived from injected helpers (hover_link, peek_link, split_link, veil_pick, etc.)
+            // WebMessageReceived from injected helpers ONLY (isolated from privileged chrome commands)
             let app_wmsg = Arc::clone(&app);
             let _ = wv.add_WebMessageReceived(
                 &WebMessageReceivedEventHandler::create(Box::new(move |_, args_opt| {
@@ -1610,14 +1618,14 @@ impl WebViewHost {
                     let mut raw = PWSTR::null();
                     if args.TryGetWebMessageAsString(&mut raw).is_ok() {
                         let s = take_pwstr(raw);
-                        app_wmsg.handle_webview_message(&s, Some(tab_id));
+                        app_wmsg.handle_page_webview_message(&s, tab_id);
                     }
                     Ok(())
                 })),
                 &mut tok,
             );
 
-            // NewWindowRequested -> popups in LittleWindow or new Tab
+            // NewWindowRequested -> popups in LittleWindow or new Tab (HTTP/HTTPS/about:blank only)
             let app_nw = Arc::clone(&app);
             let _ = wv.add_NewWindowRequested(
                 &NewWindowRequestedEventHandler::create(Box::new(move |_, args_opt| {
@@ -1626,6 +1634,13 @@ impl WebViewHost {
                     let mut u_raw = PWSTR::null();
                     if args.Uri(&mut u_raw).is_ok() {
                         let uri = take_pwstr(u_raw);
+                        let scheme_ok = uri.eq_ignore_ascii_case("about:blank")
+                            || url::Url::parse(&uri)
+                                .map(|u| matches!(u.scheme(), "http" | "https"))
+                                .unwrap_or(false);
+                        if !scheme_ok {
+                            return Ok(());
+                        }
                         let mut sized = false;
                         if let Ok(feats) = args.WindowFeatures() {
                             let mut has_size = BOOL(0);

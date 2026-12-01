@@ -1,6 +1,6 @@
 # BrexSearch
 
-[![Version](https://img.shields.io/badge/version-1.0.31-3B82F6)](#)
+[![Version](https://img.shields.io/badge/version-1.0.32-3B82F6)](#)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-37B288.svg)](LICENSE)
 

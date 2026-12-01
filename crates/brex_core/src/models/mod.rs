@@ -212,6 +212,7 @@ impl AiProviderKind {
 pub enum HomeThemeKind {
     #[default]
     Off,
+    HorizonBlue,
     OpenRoad,
     DesertHighway,
     CoastalCliffs,

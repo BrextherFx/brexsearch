@@ -1,5 +1,5 @@
 #define MyAppName "BrexSearch"
-#define MyAppVersion "1.0.31"
+#define MyAppVersion "1.0.32"
 #define MyAppPublisher "BrexSearch Contributors"
 #define MyAppExeName "BrexSearch.exe"
 #define MyAppProgId "BrexSearchHTML"

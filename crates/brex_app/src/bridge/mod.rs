@@ -1108,7 +1108,7 @@ impl AppState {
     }
 
     pub fn create_split_for_current(&self, second_url: Option<&str>) {
-        let to_load: Vec<(Uuid, Uuid, Uuid, String, bool)> = {
+        let (to_load, blank_split_tab): (Vec<(Uuid, Uuid, Uuid, String, bool)>, Option<Uuid>) = {
             let mut g = self.inner.write().unwrap();
             let Some(active_id) = g.active_tab_id else {
                 return;
@@ -1116,10 +1116,14 @@ impl AppState {
             let space_id = g.active_space_id;
             let profile_id = g.active_profile_id;
 
-            let raw_second = second_url.unwrap_or("https://www.google.com");
-            let normalized_second =
-                UrlClassifier::try_normalize_navigable_url(raw_second, g.settings.try_https_first)
-                    .unwrap_or_else(|| raw_second.to_string());
+            let normalized_second = match second_url.map(str::trim).filter(|s| !s.is_empty()) {
+                Some(raw_second) => {
+                    UrlClassifier::try_normalize_navigable_url(raw_second, g.settings.try_https_first)
+                        .unwrap_or_else(|| raw_second.to_string())
+                }
+                None if g.settings.split_opens_search => String::new(),
+                None => "https://www.google.com".to_string(),
+            };
             let new_tab = TabItem::new(space_id, normalized_second);
             let new_id = new_tab.id;
             let new_url = new_tab.url.clone();
@@ -1167,10 +1171,15 @@ impl AppState {
             }
             g.active_tab_id = Some(new_id);
             Self::touch_recent(&mut g.recent_tab_history, new_id);
-            if Self::is_live_web_url(&new_url) {
-                out.push((new_id, space_id, profile_id, new_url, false));
-            }
-            out
+            let blank_id = if new_url.is_empty() {
+                Some(new_id)
+            } else {
+                if Self::is_live_web_url(&new_url) {
+                    out.push((new_id, space_id, profile_id, new_url, false));
+                }
+                None
+            };
+            (out, blank_id)
         };
 
         for (tid, sid, pid, u, priv_flag) in to_load {
@@ -1186,6 +1195,13 @@ impl AppState {
         self.persist_snapshot();
         self.emit_layout_sync();
         self.emit(HostCommand::SyncChromeUi);
+        if let Some(tid) = blank_split_tab {
+            self.emit(HostCommand::PushChromeJson(json!({
+                "type": "ui_action",
+                "action": "open_split_search",
+                "tabId": tid,
+            })));
+        }
     }
 
     pub fn record_history_visit(&self, url: &str, title: &str) {
@@ -1320,15 +1336,33 @@ impl AppState {
         }
     }
 
-    pub fn handle_webview_message(self: &Arc<Self>, raw: &str, source_tab_id: Option<Uuid>) {
+    fn validate_http_page_url(raw: &str) -> Option<String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.len() > 4096 {
+            return None;
+        }
+        let parsed = url::Url::parse(trimmed).ok()?;
+        if matches!(parsed.scheme(), "http" | "https") {
+            Some(parsed.to_string())
+        } else {
+            None
+        }
+    }
+
+    /// Strictly isolated entry point for `window.chrome.webview.postMessage` from untrusted
+    /// webpage content (`pane_wv`). Privileged shell actions (AI keys, settings mutations,
+    /// file dialogs, downloads, credential reveal) are intentionally unreachable here.
+    pub fn handle_page_webview_message(self: &Arc<Self>, raw: &str, source_tab_id: Uuid) {
         let Ok(msg) = serde_json::from_str::<Value>(raw) else {
             return;
         };
         let msg_type = msg.get("type").and_then(|v| v.as_str()).unwrap_or("");
         match msg_type {
-            // Messages coming from injected scripts inside web tabs:
             "hover_link" => {
-                let href = msg.get("href").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let mut href = msg.get("href").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if href.len() > 2048 {
+                    href.truncate(2048);
+                }
                 let changed = {
                     let mut g = self.inner.write().unwrap();
                     if g.hovered_link != href {
@@ -1346,10 +1380,21 @@ impl AppState {
                 }
             }
             "peek_link" => {
-                if let Some(url) = msg.get("url").and_then(|v| v.as_str()) {
+                let raw_u = msg
+                    .get("href")
+                    .or_else(|| msg.get("url"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if let Some(url) = Self::validate_http_page_url(raw_u) {
+                    let title = msg
+                        .get("title")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|s| s.chars().take(240).collect::<String>())
+                        .unwrap_or_else(|| url.clone());
                     let mut g = self.inner.write().unwrap();
-                    g.peek_url = Some(url.to_string());
-                    g.peek_title = url.to_string();
+                    g.peek_url = Some(url);
+                    g.peek_title = title;
                     g.modal_open = Some("peek".to_string());
                     drop(g);
                     self.emit_layout_sync();
@@ -1357,38 +1402,47 @@ impl AppState {
                 }
             }
             "split_link" => {
-                if let Some(url) = msg.get("url").and_then(|v| v.as_str()) {
-                    self.create_split_for_current(Some(url));
+                let raw_u = msg
+                    .get("href")
+                    .or_else(|| msg.get("url"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if let Some(url) = Self::validate_http_page_url(raw_u) {
+                    self.create_split_for_current(Some(&url));
                 }
             }
             "nav_back" => {
-                if let Some(tid) = source_tab_id.or_else(|| self.inner.read().unwrap().active_tab_id) {
-                    self.emit(HostCommand::TabGoBack { tab_id: tid });
+                if self.inner.read().unwrap().settings.backspace_goes_back {
+                    self.emit(HostCommand::TabGoBack {
+                        tab_id: source_tab_id,
+                    });
                 }
             }
             "veil_pick" => {
+                let curtain_active = self.inner.read().unwrap().curtain_active;
+                if !curtain_active {
+                    return;
+                }
                 if let (Some(sel), Some(label)) = (
                     msg.get("selector").and_then(|v| v.as_str()),
                     msg.get("label").and_then(|v| v.as_str()),
                 ) {
-                    let host = msg
-                        .get("host")
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string)
-                        .unwrap_or_else(|| {
-                            let g = self.inner.read().unwrap();
-                            g.active_tab_id
-                                .and_then(|id| g.snapshot.tabs.iter().find(|t| t.id == id))
-                                .and_then(|t| url::Url::parse(&t.url).ok())
-                                .and_then(|u| u.host_str().map(str::to_string))
-                                .unwrap_or_default()
-                        });
-                    if !host.is_empty() {
+                    let tab_host = {
+                        let g = self.inner.read().unwrap();
+                        g.snapshot
+                            .tabs
+                            .iter()
+                            .find(|t| t.id == source_tab_id)
+                            .and_then(|t| url::Url::parse(&t.url).ok())
+                            .and_then(|u| u.host_str().map(str::to_string))
+                            .unwrap_or_default()
+                    };
+                    if !tab_host.is_empty() && !sel.trim().is_empty() && sel.len() <= 512 {
                         let rule = VeilRule {
                             id: Uuid::new_v4(),
-                            host,
+                            host: tab_host,
                             selector: sel.to_string(),
-                            label: label.to_string(),
+                            label: label.chars().take(120).collect(),
                             note: None,
                             date: Utc::now(),
                             width: msg.get("width").and_then(|v| v.as_f64()),
@@ -1403,44 +1457,73 @@ impl AppState {
                 }
             }
             "veil_done" => {
-                self.inner.write().unwrap().curtain_active = false;
-                self.emit(HostCommand::SyncChromeUi);
-            }
-            "media_state" => {
-                if let Some(tid) = source_tab_id {
-                    let playing = msg.get("playing").and_then(|v| v.as_bool()).unwrap_or(false);
-                    let mut g = self.inner.write().unwrap();
-                    if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == tid) {
-                        t.is_playing_audio = playing;
-                    }
+                let mut g = self.inner.write().unwrap();
+                if g.curtain_active {
+                    g.curtain_active = false;
                     drop(g);
                     self.emit(HostCommand::SyncChromeUi);
                 }
             }
+            "media_state" => {
+                let playing = msg.get("playing").and_then(|v| v.as_bool()).unwrap_or(false);
+                let mut g = self.inner.write().unwrap();
+                if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == source_tab_id) {
+                    t.is_playing_audio = playing;
+                }
+                drop(g);
+                self.emit(HostCommand::SyncChromeUi);
+            }
             "draft_state" => {
-                if let Some(tid) = source_tab_id {
-                    let dirty = msg.get("dirty").and_then(|v| v.as_bool()).unwrap_or(false);
-                    if let Some(t) = self.inner.write().unwrap().snapshot.tabs.iter_mut().find(|t| t.id == tid) {
-                        t.has_unsaved_draft = dirty;
-                    }
+                let dirty = msg.get("dirty").and_then(|v| v.as_bool()).unwrap_or(false);
+                if let Some(t) = self
+                    .inner
+                    .write()
+                    .unwrap()
+                    .snapshot
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.id == source_tab_id)
+                {
+                    t.has_unsaved_draft = dirty;
                 }
             }
             "read_progress" => {
-                if let Some(tid) = source_tab_id {
-                    let prog = msg.get("progress").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                    if let Some(t) = self.inner.write().unwrap().snapshot.tabs.iter_mut().find(|t| t.id == tid) {
+                let prog = msg.get("progress").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                if prog.is_finite() {
+                    if let Some(t) = self
+                        .inner
+                        .write()
+                        .unwrap()
+                        .snapshot
+                        .tabs
+                        .iter_mut()
+                        .find(|t| t.id == source_tab_id)
+                    {
                         t.read_progress = prog.clamp(0.0, 1.0);
                     }
                 }
             }
             "credentials_submit" => {
-                let save_allowed = self.inner.read().unwrap().settings.offer_to_save_passwords;
-                if save_allowed {
+                let (save_allowed, tab_host) = {
+                    let g = self.inner.read().unwrap();
+                    let h = g
+                        .snapshot
+                        .tabs
+                        .iter()
+                        .find(|t| t.id == source_tab_id)
+                        .and_then(|t| url::Url::parse(&t.url).ok())
+                        .and_then(|u| u.host_str().map(str::to_string))
+                        .unwrap_or_default();
+                    (g.settings.offer_to_save_passwords, h)
+                };
+                if save_allowed && !tab_host.is_empty() {
                     if let (Some(host), Some(user), Some(pass)) = (
                         msg.get("host").and_then(|v| v.as_str()),
                         msg.get("username").and_then(|v| v.as_str()),
                         msg.get("password").and_then(|v| v.as_str()),
                     ) {
+                        // Bind credential host strictly to active page host to stop cross-origin overwrite
+                        let host_matches = host.eq_ignore_ascii_case(&tab_host);
                         let never = self
                             .inner
                             .read()
@@ -1448,17 +1531,26 @@ impl AppState {
                             .settings
                             .never_save_password_sites
                             .iter()
-                            .any(|h| h.eq_ignore_ascii_case(host));
-                        if !never && !host.is_empty() && !pass.is_empty() {
-                            self.vault.save_or_update_credential(host, user, pass);
+                            .any(|h| h.eq_ignore_ascii_case(&tab_host));
+                        if host_matches && !never && !pass.is_empty() {
+                            self.vault.save_or_update_credential(&tab_host, user, pass);
                             self.inner.write().unwrap().transient_toast =
-                                Some(format!("Saved password for {host}"));
+                                Some(format!("Saved password for {tab_host}"));
                             self.emit(HostCommand::SyncChromeUi);
                         }
                     }
                 }
             }
+            _ => {}
+        }
+    }
 
+    pub fn handle_webview_message(self: &Arc<Self>, raw: &str, source_tab_id: Option<Uuid>) {
+        let Ok(msg) = serde_json::from_str::<Value>(raw) else {
+            return;
+        };
+        let msg_type = msg.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        match msg_type {
             // Messages from Chrome Shell UI:
             "ui_ready" => {
                 self.emit_layout_sync();
@@ -1501,13 +1593,32 @@ impl AppState {
                     g.peek_title.clear();
                 }
                 let q = msg.get("input").and_then(|v| v.as_str()).unwrap_or("");
-                let new_tab = msg.get("newTab").and_then(|v| v.as_bool()).unwrap_or(false);
+                let mut new_tab = msg.get("newTab").and_then(|v| v.as_bool()).unwrap_or(false);
                 let priv_flag = msg.get("private").and_then(|v| v.as_bool()).unwrap_or(false);
                 let shift = msg.get("shift").and_then(|v| v.as_bool()).unwrap_or(false);
-                let space_id = msg
+                let mut space_id = msg
                     .get("spaceId")
                     .and_then(|v| v.as_str())
                     .and_then(|s| Uuid::parse_str(s).ok());
+                if let Some(target_tid) = msg
+                    .get("targetTabId")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                {
+                    let mut g = self.inner.write().unwrap();
+                    if let Some(tab_sp) = g.snapshot.tabs.iter().find(|t| t.id == target_tid).map(|t| t.space_id) {
+                        g.active_tab_id = Some(target_tid);
+                        if space_id.is_none() {
+                            space_id = Some(tab_sp);
+                        }
+                        if let Some(split_id) = g.snapshot.tabs.iter().find(|t| t.id == target_tid).and_then(|t| t.split_id) {
+                            if let Some(sp) = g.snapshot.splits.iter_mut().find(|s| s.id == split_id) {
+                                sp.focused_tab_id = Some(target_tid);
+                            }
+                        }
+                        new_tab = false;
+                    }
+                }
                 self.open_or_navigate_tab(q, new_tab, priv_flag, shift, space_id);
             }
             "omnibox_query" => {
@@ -1554,7 +1665,9 @@ impl AppState {
                         .find(|d| d.id == id)
                         .map(|d| d.destination_path.clone());
                     if let Some(p) = path {
-                        let _ = std::process::Command::new("cmd").args(["/C", "start", "", &p]).spawn();
+                        if std::path::Path::new(&p).exists() {
+                            let _ = std::process::Command::new("explorer.exe").arg(&p).spawn();
+                        }
                     }
                 }
             }
@@ -1589,7 +1702,15 @@ impl AppState {
             "new_tab" => {
                 let priv_flag = msg.get("private").and_then(|v| v.as_bool()).unwrap_or(false);
                 let u = msg.get("url").and_then(|v| v.as_str()).unwrap_or("");
-                self.open_or_navigate_tab(u, true, priv_flag, false, None);
+                if u.is_empty() && !priv_flag && self.inner.read().unwrap().settings.new_tab_opens_omnibox {
+                    self.emit(HostCommand::PushChromeJson(json!({
+                        "type": "ui_action",
+                        "action": "open_omnibox",
+                        "newTab": true,
+                    })));
+                } else {
+                    self.open_or_navigate_tab(u, true, priv_flag, false, None);
+                }
             }
             "close_tab" => {
                 if let Some(id) = msg.get("tabId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
@@ -3281,7 +3402,15 @@ impl AppState {
                 }
             }
             "file.newTab" => {
-                self.open_or_navigate_tab("", true, false, false, None);
+                if self.inner.read().unwrap().settings.new_tab_opens_omnibox {
+                    self.emit(HostCommand::PushChromeJson(json!({
+                        "type": "ui_action",
+                        "action": "open_omnibox",
+                        "newTab": true,
+                    })));
+                } else {
+                    self.open_or_navigate_tab("", true, false, false, None);
+                }
             }
             "file.newPrivateTab" => {
                 self.open_or_navigate_tab("", true, true, false, None);
@@ -4568,6 +4697,116 @@ mod tests {
             assert_eq!(g.snapshot.pin_folders.len(), 1);
             assert_eq!(g.snapshot.tab_groups.len(), 1);
             assert_eq!(g.snapshot.tab_groups[0].name, "Road Trip");
+        }
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_page_message_sandbox_blocks_privileged_actions_and_validates_urls() {
+        let (app, dir) = temp_app();
+        let tab_id = app.open_or_navigate_tab("https://evil.com/article", true, false, false, None);
+
+        // Privileged chrome messages must be ignored when originating from a webpage
+        app.handle_page_webview_message(
+            &json!({ "type": "save_ai_key", "provider": "openAi", "apiKey": "sk-spoof" }).to_string(),
+            tab_id,
+        );
+        assert!(app.vault.get_ai_key(AiProviderKind::OpenAi).is_none());
+
+        app.handle_page_webview_message(
+            &json!({ "type": "update_settings", "patch": { "shieldEnabled": false } }).to_string(),
+            tab_id,
+        );
+        assert!(app.inner.read().unwrap().settings.shield_enabled);
+
+        // Dangerous URI schemes must be rejected for peek_link & split_link
+        app.handle_page_webview_message(
+            &json!({ "type": "peek_link", "href": "javascript:alert(1)" }).to_string(),
+            tab_id,
+        );
+        app.handle_page_webview_message(
+            &json!({ "type": "peek_link", "href": "file:///C:/Windows/win.ini" }).to_string(),
+            tab_id,
+        );
+        assert!(app.inner.read().unwrap().peek_url.is_none());
+
+        // Cross-origin credential poisoning from a webpage must be rejected
+        app.handle_page_webview_message(
+            &json!({ "type": "credentials_submit", "host": "bank.com", "username": "alice", "password": "secret" }).to_string(),
+            tab_id,
+        );
+        assert!(app.vault.get_all_credentials().into_iter().all(|c| !c.host.eq_ignore_ascii_case("bank.com")));
+
+        // Safe HTTPS peek_link (with link_hover.js `href` field) works cleanly
+        app.handle_page_webview_message(
+            &json!({ "type": "peek_link", "href": "https://example.com/docs", "title": "Docs" }).to_string(),
+            tab_id,
+        );
+        assert_eq!(
+            app.inner.read().unwrap().peek_url.as_deref(),
+            Some("https://example.com/docs")
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_split_opens_search_new_tab_omnibox_and_horizon_settings() {
+        let (app, dir) = temp_app();
+        {
+            let g = app.inner.read().unwrap();
+            assert!(g.settings.split_opens_search);
+            assert!(!g.settings.new_tab_opens_omnibox);
+            assert!(!g.settings.sidebar_footer_home_bookmarks);
+        }
+
+        app.handle_webview_message(
+            &json!({
+                "type": "update_settings",
+                "patch": {
+                    "homeTheme": "horizonBlue",
+                    "newTabOpensOmnibox": true,
+                    "sidebarFooterHomeBookmarks": true
+                }
+            })
+            .to_string(),
+            None,
+        );
+        {
+            let g = app.inner.read().unwrap();
+            assert_eq!(g.settings.home_theme, HomeThemeKind::HorizonBlue);
+            assert!(g.settings.new_tab_opens_omnibox);
+            assert!(g.settings.sidebar_footer_home_bookmarks);
+        }
+
+        // Opening split creates a blank search pane ready for input, and targetTabId navigates in-place
+        let t1 = app.open_or_navigate_tab("https://example.com", true, false, false, None);
+        app.create_split_for_current(None);
+        let split_pane_id = {
+            let g = app.inner.read().unwrap();
+            let sp = g.snapshot.splits.last().expect("split created");
+            assert_eq!(sp.tab_ids[0], t1);
+            let t2_id = sp.tab_ids[1];
+            let t2 = g.snapshot.tabs.iter().find(|t| t.id == t2_id).unwrap();
+            assert!(t2.url.is_empty());
+            t2_id
+        };
+
+        app.handle_webview_message(
+            &json!({
+                "type": "navigate",
+                "input": "https://rust-lang.org",
+                "targetTabId": split_pane_id
+            })
+            .to_string(),
+            None,
+        );
+        {
+            let g = app.inner.read().unwrap();
+            let t2 = g.snapshot.tabs.iter().find(|t| t.id == split_pane_id).unwrap();
+            assert_eq!(t2.url, "https://rust-lang.org/");
+            assert!(t2.split_id.is_some());
         }
 
         let _ = std::fs::remove_dir_all(dir);
