@@ -59,7 +59,6 @@ BrexSearch/
 │   ├── brex_win/               # Win32 DPAPI, Windows Hello, HotKeys, Authenticode, Named Pipes & scripts
 │   └── brex_app/               # Win32 main host, WebView2 multi-pane compositor, embedded UI & bridge
 ├── dist/CHECKSUMS.txt          # SHA-256 digests for release binaries & installers
-├── docs/                       # Architecture, QA bug log, release notes, build & user guides
 └── installer/BrexSearchSetup.iss
 ```
 
@@ -92,12 +91,8 @@ cargo build --release --workspace
 
 ---
 
-## Documentation
-- [Release Notes](docs/RELEASE_NOTES.md)
-- [QA Bug Report & Resolution Log](docs/BUG_REPORT.md)
-- [Build Instructions](docs/BUILD_INSTRUCTIONS.md)
-- [Installation Guide](docs/INSTALLATION_GUIDE.md)
-- [Windows Architecture](docs/WINDOWS_ARCHITECTURE.md)
+## Downloads
+Prebuilt Windows x64 binaries (`BrexSearchSetup-1.0.29-win-x64.exe`, portable ZIP, and standalone `BrexSearch.exe`) are published on [GitHub Releases](https://github.com/BrextherFx/brexsearch/releases) alongside SHA-256 digests in [`dist/CHECKSUMS.txt`](dist/CHECKSUMS.txt).
 
 ---
 
