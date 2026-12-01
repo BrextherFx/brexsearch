@@ -861,6 +861,10 @@ impl AppState {
                         t.title = "New Tab".to_string();
                     }
                     t.is_sleeping = false;
+                    if !Self::is_live_web_url(&target_url) {
+                        t.is_loading = false;
+                        t.load_error = None;
+                    }
                     t.last_active_utc = Utc::now();
                     t.is_private
                 } else {
@@ -919,6 +923,10 @@ impl AppState {
             let was_sleeping = g.snapshot.tabs[pos].is_sleeping;
             let split_id = g.snapshot.tabs[pos].split_id;
             g.snapshot.tabs[pos].is_sleeping = false;
+            if !Self::is_live_web_url(&url) {
+                g.snapshot.tabs[pos].is_loading = false;
+                g.snapshot.tabs[pos].load_error = None;
+            }
             g.snapshot.tabs[pos].unread_count = 0;
             g.snapshot.tabs[pos].last_active_utc = Utc::now();
 
@@ -1624,6 +1632,34 @@ impl AppState {
                             t.is_pin_row = true;
                         }
                     }
+                    drop(g);
+                    self.persist_snapshot();
+                    self.emit(HostCommand::SyncChromeUi);
+                }
+            }
+            "add_favorite_tile" => {
+                let raw_u = msg.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if let Some(u) = UrlClassifier::try_normalize_navigable_url(raw_u, true) {
+                    let title = msg
+                        .get("title")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| {
+                            url::Url::parse(&u)
+                                .ok()
+                                .and_then(|p| p.host_str().map(|h| h.trim_start_matches("www.").to_string()))
+                                .unwrap_or_else(|| u.clone())
+                        });
+                    let mut g = self.inner.write().unwrap();
+                    let sid = g.active_space_id;
+                    let mut t = TabItem::new(sid, u);
+                    t.title = title.clone();
+                    t.custom_name = Some(title);
+                    t.is_pinned = true;
+                    t.is_pin_row = false;
+                    g.snapshot.tabs.push(t);
                     drop(g);
                     self.persist_snapshot();
                     self.emit(HostCommand::SyncChromeUi);

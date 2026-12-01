@@ -738,13 +738,16 @@ impl WebViewHost {
                 tab_id,
                 ignore_cache,
             } => {
+                let mut is_live = false;
                 if let Some(t) = self.app.inner.write().unwrap().snapshot.tabs.iter_mut().find(|t| t.id == tab_id) {
-                    t.is_loading = true;
+                    is_live = AppState::is_live_web_url(&t.url);
+                    t.is_loading = is_live;
                     t.load_error = None;
                 }
                 self.app.emit_layout_sync();
                 self.app.emit(HostCommand::SyncChromeUi);
-                if let Some(tw) = self.tabs.get(&tab_id) {
+                if is_live {
+                    if let Some(tw) = self.tabs.get(&tab_id) {
                     unsafe {
                         if ignore_cache {
                             let _ = tw.wv.CallDevToolsProtocolMethod(
@@ -756,6 +759,7 @@ impl WebViewHost {
                             let _ = tw.wv.Reload();
                         }
                     }
+                }
                 }
             }
             HostCommand::StopTabLoading { tab_id } => {

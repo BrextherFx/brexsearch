@@ -578,6 +578,46 @@ button, input, select, textarea {
   border-color: var(--accent);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
+.pin-add-tile {
+  height: 44px;
+  border-radius: 12px;
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 120ms, color 120ms, border-color 120ms;
+}
+.pin-add-tile:hover {
+  background: var(--surface-pill);
+  color: var(--text-primary);
+  border-color: var(--accent);
+}
+.pin-add-tile svg { width: 15px; height: 15px; }
+.empty-fav-zone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  border: 1px dashed var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  background: transparent;
+  width: 100%;
+  transition: background 120ms, border-color 120ms, color 120ms;
+}
+.empty-fav-zone:hover {
+  background: var(--surface-pill);
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+.empty-fav-zone svg { width: 13px; height: 13px; }
 .pin-square img, .tab-fav {
   width: 17px;
   height: 17px;

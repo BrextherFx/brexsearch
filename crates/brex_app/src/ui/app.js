@@ -353,13 +353,16 @@
     scheduleGeometrySync();
   }
 
+  const isLiveTabLoading = (t) =>
+    Boolean(t?.isLoading && t?.url && !t.url.startsWith("search://") && (!t.internalPage || t.internalPage === "none"));
+
   function renderSidebar(s) {
     const sets = s.settings;
     const activeTab = s.tabs.find((t) => t.id === s.activeTabId);
 
     const sbLoad = document.getElementById("sidebar-loading-track");
     if (sbLoad) {
-      sbLoad.classList.toggle("hidden", !activeTab?.isLoading);
+      sbLoad.classList.toggle("hidden", !isLiveTabLoading(activeTab));
     }
 
     // Top Profile / Space Switcher Pill + Link Rules + Menu
@@ -404,7 +407,13 @@
           ${sets.showPinUnreadCounts && t.unreadCount > 0 ? `<span class="pin-unread-dot"></span>` : ""}
         </button>`
         )
-        .join("")}</div>`;
+        .join("")}${
+        favSquares.length < 12
+          ? `<button type="button" class="pin-add-tile" id="btn-add-fav-tile" title="Add Favorite Box">${icon("plus")}</button>`
+          : ""
+      }</div>`;
+    } else {
+      pinsHtml += `<div id="pins-fav-zone"><button type="button" class="empty-fav-zone" id="btn-add-fav-tile" title="Add Favorite Box or drag any tab here">${icon("plus")}<span>Add Favorite</span></button></div>`;
     }
     if (pinRows.length > 0) {
       pinsHtml += `<div class="pin-row-list" id="pins-row-zone">${pinRows
@@ -419,6 +428,21 @@
         .join("")}</div>`;
     }
     pinsEl.innerHTML = pinsHtml;
+    pinsEl.querySelector("#btn-add-fav-tile")?.addEventListener("click", () => {
+      const defUrl = activeTab?.url && !activeTab.url.startsWith("search://") ? activeTab.url : "";
+      const defTitle = defUrl ? (activeTab.customName || activeTab.title || "") : "";
+      openPromptModal({
+        title: "Add Favorite Box",
+        submitLabel: "Add Favorite",
+        fields: [
+          { id: "url", label: "Website URL", value: defUrl, placeholder: "https://mail.google.com" },
+          { id: "title", label: "Title (optional)", value: defTitle, placeholder: "Gmail" },
+        ],
+        onSubmit: ({ url, title }) => {
+          if (url) post({ type: "add_favorite_tile", url, title });
+        },
+      });
+    });
 
     // Pin Folders & Live RSS Feeds
     const pfEl = document.getElementById("pin-folders-section");
@@ -812,7 +836,7 @@
         ${tabGlyphHtml(t)}
         <span class="tab-title">${esc(title)}</span>
         ${workTag ? `<span class="live-work-badge">${workTag}</span>` : ""}
-        ${t.isLoading ? `<span class="tab-load-dot" title="Loading…"></span>` : ""}
+        ${isLiveTabLoading(t) ? `<span class="tab-load-dot" title="Loading…"></span>` : ""}
         ${t.isSleeping ? `<span class="addr-icon" title="Sleeping (RAM saved)">${icon("moon")}</span>` : ""}
         ${t.isPlayingAudio ? `<span class="addr-icon">${icon(t.isMuted ? "muted" : "volume")}</span>` : ""}
         ${sets.showTabShortcutNumbers && idx < 8 ? `<span class="tab-shortcut-num">${idx + 1}</span>` : ""}
@@ -872,17 +896,18 @@
       }
     } else {
       const blockedCount = (activeTab && s.blockedCounts?.[activeTab.id]) || 0;
+      const loadingNow = isLiveTabLoading(activeTab);
       tbLeft.innerHTML = `
         <button class="icon-btn" id="bar-fold" title="Fold Sidebar (Ctrl+S)">${icon("fold")}</button>
         <button class="icon-btn" id="bar-back" title="Back (Alt+Left)">${icon("back")}</button>
         <button class="icon-btn" id="bar-fwd" title="Forward (Alt+Right)">${icon("forward")}</button>
-        <button class="icon-btn" id="bar-rel" title="${activeTab?.isLoading ? "Stop Loading" : "Reload (Ctrl+R)"}">${icon(activeTab?.isLoading ? "close" : "reload")}</button>
+        <button class="icon-btn" id="bar-rel" title="${loadingNow ? "Stop Loading" : "Reload (Ctrl+R)"}">${icon(loadingNow ? "close" : "reload")}</button>
       `;
       tbLeft.querySelector("#bar-fold").onclick = () => post({ type: "toggle_sidebar_fold" });
       tbLeft.querySelector("#bar-back").onclick = () => post({ type: "trigger_command", commandId: "view.back" });
       tbLeft.querySelector("#bar-fwd").onclick = () => post({ type: "trigger_command", commandId: "view.forward" });
       tbLeft.querySelector("#bar-rel").onclick = () => {
-        if (activeTab?.isLoading) post({ type: "stop_loading", tabId: activeTab.id });
+        if (loadingNow) post({ type: "stop_loading", tabId: activeTab.id });
         else post({ type: "trigger_command", commandId: "view.reload" });
       };
 
@@ -990,7 +1015,7 @@
     const loadTrack = document.getElementById("stage-loading-track");
     const errEl = document.getElementById("stage-error-card");
     if (loadTrack) {
-      loadTrack.classList.toggle("hidden", !activeTab?.isLoading);
+      loadTrack.classList.toggle("hidden", !isLiveTabLoading(activeTab));
     }
 
     if (!url) {
@@ -3317,8 +3342,8 @@
     cm.classList.remove("hidden");
     state.contextMenuOpen = overlapsStage;
     cm.innerHTML = `
-      <button class="ctx-item" data-ca="pin">${icon("pin")}<span>${t.isPinned ? "Unpin Tab" : "Pin Tab"}</span></button>
-      ${t.isPinned ? `<button class="ctx-item" data-ca="pinrow">${icon("layers")}<span>${t.isPinRow ? "Pin as Favorite Tile" : "Pin as Wide Row"}</span></button>` : ""}
+      <button class="ctx-item" data-ca="pin">${icon("pin")}<span>${t.isPinned ? "Unpin Tab" : "Pin to Favorites"}</span></button>
+      <button class="ctx-item" data-ca="pinrow">${icon("layers")}<span>${t.isPinned ? (t.isPinRow ? "Pin as Favorite Tile" : "Pin as Wide Row") : "Pin as Wide Row"}</span></button>
       <button class="ctx-item" data-ca="mute">${icon(t.isMuted ? "volume" : "muted")}<span>${t.isMuted ? "Unmute Audio" : "Mute Audio"}</span></button>
       ${t.url && !t.url.startsWith("search://") && !t.isSleeping ? `<button class="ctx-item" data-ca="sleep">${icon("moon")}<span>Put to Sleep</span></button>` : ""}
       <button class="ctx-item" data-ca="rename">${icon("reader")}<span>Rename…</span></button>
