@@ -41,8 +41,46 @@ fn main() {
         let ico_escaped = ico_path.to_string_lossy().replace('\\', "\\\\");
         let manifest_escaped = app_manifest.to_string_lossy().replace('\\', "\\\\");
 
+        let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "1.0.0".to_string());
+        let mut parts = version.split('.');
+        let (maj, min, pat) = (
+            parts.next().unwrap_or("1"),
+            parts.next().unwrap_or("0"),
+            parts.next().unwrap_or("0"),
+        );
+        let file_version = format!("{maj},{min},{pat},0");
+        let version_escaped = version.replace('"', "");
+
         let rc_content = format!(
-            "1 ICON \"{ico_escaped}\"\n1 24 \"{manifest_escaped}\"\n"
+            "1 ICON \"{ico_escaped}\"\n1 24 \"{manifest_escaped}\"\n\
+             1 VERSIONINFO\n\
+             FILEVERSION {file_version}\n\
+             PRODUCTVERSION {file_version}\n\
+             FILEFLAGSMASK 0x3fL\n\
+             FILEFLAGS 0x0L\n\
+             FILEOS 0x40004L\n\
+             FILETYPE 0x1L\n\
+             FILESUBTYPE 0x0L\n\
+             BEGIN\n\
+               BLOCK \"StringFileInfo\"\n\
+               BEGIN\n\
+                 BLOCK \"040904b0\"\n\
+                 BEGIN\n\
+                   VALUE \"CompanyName\", \"BrexSearch Contributors\"\n\
+                   VALUE \"FileDescription\", \"BrexSearch\"\n\
+                   VALUE \"FileVersion\", \"{version_escaped}\"\n\
+                   VALUE \"InternalName\", \"BrexSearch\"\n\
+                   VALUE \"LegalCopyright\", \"Copyright (C) 2026 BrexSearch Contributors\"\n\
+                   VALUE \"OriginalFilename\", \"BrexSearch.exe\"\n\
+                   VALUE \"ProductName\", \"BrexSearch\"\n\
+                   VALUE \"ProductVersion\", \"{version_escaped}\"\n\
+                 END\n\
+               END\n\
+               BLOCK \"VarFileInfo\"\n\
+               BEGIN\n\
+                 VALUE \"Translation\", 0x409, 1200\n\
+               END\n\
+             END\n"
         );
         std::fs::write(&rc_file, rc_content).unwrap();
 

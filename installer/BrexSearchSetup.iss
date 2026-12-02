@@ -1,5 +1,5 @@
 #define MyAppName "BrexSearch"
-#define MyAppVersion "1.0.34"
+#define MyAppVersion "1.0.35"
 #define MyAppPublisher "BrexSearch Contributors"
 #define MyAppExeName "BrexSearch.exe"
 #define MyAppProgId "BrexSearchHTML"
@@ -24,8 +24,8 @@ OutputDir=..\dist
 OutputBaseFilename=BrexSearchSetup-{#MyAppVersion}-win-x64
 SetupIconFile=..\assets\icons\Search.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
-Compression=lzma2/max
-SolidCompression=yes
+Compression=zip
+SolidCompression=no
 WizardStyle=modern dynamic
 MinVersion=10.0.17763
 

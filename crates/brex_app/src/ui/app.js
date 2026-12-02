@@ -29,6 +29,7 @@
     editingTabId: null,
     selectedImportBrowser: null,
     selectedImportProfile: null,
+    importPasswords: false,
     findCount: 0,
     findIndex: 0,
     peekUrl: null,
@@ -2619,6 +2620,16 @@
             <div class="card-row">
               <div class="card-sub">${pv ? `Found ${pv.bookmarks} bookmarks, ${pv.history} history entries, ${pv.passwords} passwords, ${pv.spaces} spaces.` : "Calculating preview…"}</div>
               <button class="btn btn-primary" id="imp-go">Import All</button>
+            </div>
+            <div class="card-row">
+              <div>
+                <div class="card-label">Decrypt saved passwords</div>
+                <div class="card-sub">Off by default. Reads Chromium "Login Data" via DPAPI/AES-GCM; some AV heuristics flag this. Prefer importing a password CSV instead.</div>
+              </div>
+              <label class="row gap-6" style="cursor:pointer">
+                <input type="checkbox" id="imp-pw" ${state.importPasswords ? "checked" : ""} />
+                <span class="card-sub">Include passwords</span>
+              </label>
             </div>`}
       </div>
       <div class="card-group">
@@ -2647,8 +2658,11 @@
       state.selectedImportProfile = e.target.value;
       post({ type: "import_preview", browserName: state.selectedImportBrowser, profileId: state.selectedImportProfile });
     });
+    el.querySelector("#imp-pw")?.addEventListener("change", (e) => {
+      state.importPasswords = e.target.checked;
+    });
     el.querySelector("#imp-go")?.addEventListener("click", () =>
-      post({ type: "import_execute", browserName: state.selectedImportBrowser, profileId: state.selectedImportProfile, bookmarks: true, history: true, passwords: true, spaces: true })
+      post({ type: "import_execute", browserName: state.selectedImportBrowser, profileId: state.selectedImportProfile, bookmarks: true, history: true, passwords: !!state.importPasswords, spaces: true })
     );
     el.querySelector("#imp-file").onclick = () => post({ type: "import_file" });
     el.querySelector("#exp-sp").onclick = () => post({ type: "export_spaces" });
