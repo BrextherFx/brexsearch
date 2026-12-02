@@ -4,9 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-aes-gcm.workspace = true
 anyhow.workspace = true
-base64.workspace = true
 brex_core = { path = "../brex_core" }
 chrono.workspace = true
 rusqlite.workspace = true

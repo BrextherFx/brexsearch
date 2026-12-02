@@ -3,16 +3,12 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use aes_gcm::aead::Aead;
-use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
-use base64::Engine as _;
-use brex_core::models::{BookmarkNode, CredentialRecord, HistoryVisit, PinFolder, Space, SpacesExportBundle, TabItem};
+use brex_core::models::{BookmarkNode, HistoryVisit, PinFolder, Space, SpacesExportBundle, TabItem};
 use brex_core::parsing::{MozLz4Codec, NetscapeBookmarksCodec, PasswordCsvCodec};
 use brex_core::security::SecretProtector;
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
-use url::Url;
 use uuid::Uuid;
 
 use crate::stores::AtomicJsonStore;
@@ -57,20 +53,18 @@ pub struct ImportPreview {
 pub struct ImportResult {
     pub imported_bookmarks: Option<BookmarkNode>,
     pub imported_history: Vec<HistoryVisit>,
-    pub imported_credentials: Vec<CredentialRecord>,
+    pub imported_credentials: Vec<brex_core::models::CredentialRecord>,
     pub imported_spaces: Vec<Space>,
     pub imported_tabs: Vec<TabItem>,
     pub imported_pin_folders: Vec<PinFolder>,
     pub warnings: Vec<String>,
 }
 
-pub struct BrowserImportService {
-    dpapi: Arc<dyn SecretProtector>,
-}
+pub struct BrowserImportService;
 
 impl BrowserImportService {
-    pub fn new(dpapi: Arc<dyn SecretProtector>) -> Self {
-        Self { dpapi }
+    pub fn new(_dpapi: Arc<dyn SecretProtector>) -> Self {
+        Self
     }
 
     pub fn detect_installed_browsers(&self) -> Vec<DetectedBrowserSource> {
@@ -175,10 +169,7 @@ impl BrowserImportService {
                 }
                 let name = entry.file_name().to_string_lossy().into_owned();
                 if name == "Default" || name.to_ascii_lowercase().starts_with("profile ") {
-                    if dir.join("Bookmarks").exists()
-                        || dir.join("History").exists()
-                        || dir.join("Login Data").exists()
-                    {
+                    if dir.join("Bookmarks").exists() || dir.join("History").exists() {
                         profiles.push(DetectedBrowserProfile {
                             id: name.clone(),
                             name,
@@ -207,13 +198,6 @@ impl BrowserImportService {
                     p.history = Self::query_sqlite_count(
                         &hist_path,
                         "SELECT COUNT(*) FROM urls WHERE hidden = 0 AND visit_count > 0",
-                    );
-                }
-                let login_path = profile.folder_path.join("Login Data");
-                if login_path.exists() {
-                    p.passwords = Self::query_sqlite_count(
-                        &login_path,
-                        "SELECT COUNT(*) FROM logins WHERE blacklisted_by_user = 0 AND length(password_value) > 0",
                     );
                 }
                 if source.family == BrowserFamily::Arc {
@@ -270,11 +254,10 @@ impl BrowserImportService {
                     }
                 }
                 if want_passwords {
-                    let lp = profile.folder_path.join("Login Data");
-                    if lp.exists() {
-                        res.imported_credentials =
-                            self.read_chromium_logins(&source.user_data_path, &lp, &mut res.warnings);
-                    }
+                    res.warnings.push(format!(
+                        "{} stores encrypted logins per OS user; export passwords as CSV from {} and import via Bring Things Over > File.",
+                        source.name, source.name
+                    ));
                 }
                 if want_spaces && source.family == BrowserFamily::Arc {
                     if let Some(parent) = source.user_data_path.parent() {
@@ -489,99 +472,6 @@ impl BrowserImportService {
             }
         });
         out
-    }
-
-    fn read_chromium_logins(
-        &self,
-        user_data_path: &Path,
-        db_path: &Path,
-        warnings: &mut Vec<String>,
-    ) -> Vec<CredentialRecord> {
-        let mut out = Vec::new();
-        let master_key = self.try_read_chromium_master_key(user_data_path);
-        let mut undecrypted = 0usize;
-
-        Self::with_copied_sqlite(db_path, |conn| {
-            if let Ok(mut stmt) = conn.prepare(
-                "SELECT origin_url, username_value, password_value, date_last_used FROM logins WHERE blacklisted_by_user = 0",
-            ) {
-                if let Ok(rows) = stmt.query_map([], |r| {
-                    Ok((
-                        r.get::<_, Option<String>>(0)?,
-                        r.get::<_, Option<String>>(1)?,
-                        r.get::<_, Option<Vec<u8>>>(2)?,
-                        r.get::<_, Option<i64>>(3)?,
-                    ))
-                }) {
-                    for row in rows.flatten() {
-                        let origin = row.0.unwrap_or_default();
-                        let user = row.1.unwrap_or_default();
-                        let blob = row.2.unwrap_or_default();
-                        if origin.trim().is_empty() || blob.is_empty() {
-                            continue;
-                        }
-                        if let Some(plain) = self.decrypt_chromium_password(&blob, master_key.as_deref()) {
-                            let host = Url::parse(&origin)
-                                .ok()
-                                .and_then(|u| u.host_str().map(str::to_string))
-                                .unwrap_or(origin)
-                                .to_ascii_lowercase();
-                            let last_used = row
-                                .3
-                                .map(Self::from_webkit_micros)
-                                .unwrap_or_else(Utc::now);
-                            out.push(CredentialRecord {
-                                id: Uuid::new_v4(),
-                                host,
-                                username: user,
-                                password: plain,
-                                created_utc: Utc::now(),
-                                last_used_utc: last_used,
-                            });
-                        } else {
-                            undecrypted += 1;
-                        }
-                    }
-                }
-            }
-        });
-
-        if undecrypted > 0 {
-            warnings.push(format!(
-                "{undecrypted} password(s) used App-Bound encryption; export as CSV if needed."
-            ));
-        }
-        out
-    }
-
-    fn try_read_chromium_master_key(&self, user_data_path: &Path) -> Option<Vec<u8>> {
-        let raw_json = fs::read_to_string(user_data_path.join("Local State")).ok()?;
-        let val: serde_json::Value = serde_json::from_str(&raw_json).ok()?;
-        let b64 = val
-            .get("os_crypt")?
-            .get("encrypted_key")?
-            .as_str()?;
-        let raw = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
-        if raw.len() <= 5 || &raw[0..5] != b"DPAPI" {
-            return None;
-        }
-        self.dpapi.unprotect(&raw[5..]).ok()
-    }
-
-    fn decrypt_chromium_password(&self, blob: &[u8], master_key: Option<&[u8]>) -> Option<String> {
-        if blob.len() > 3 && blob[0] == b'v' && blob[1] == b'1' && (blob[2] == b'0' || blob[2] == b'1') {
-            let key_bytes = master_key?;
-            if blob.len() < 3 + 12 + 16 {
-                return None;
-            }
-            let nonce = Nonce::from_slice(&blob[3..15]);
-            let cipher_and_tag = &blob[15..];
-            let cipher = Aes256Gcm::new_from_slice(key_bytes).ok()?;
-            let plain = cipher.decrypt(nonce, cipher_and_tag).ok()?;
-            return String::from_utf8(plain).ok();
-        }
-        let plain = self.dpapi.unprotect(blob).ok()?;
-        String::from_utf8(plain).ok()
     }
 
     fn read_firefox_bookmarks(places_path: &Path) -> BookmarkNode {

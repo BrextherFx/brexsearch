@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.35"
+version = "1.0.36"
 edition = "2021"
 
 [workspace.dependencies]
@@ -25,7 +25,6 @@ rusqlite = { version = "0.34", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
-aes-gcm = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "io-util", "macros", "fs"] }
 url = "2.5"
 uuid = { version = "1", features = ["v4", "serde"] }
@@ -40,4 +39,5 @@ webview2-com = "0.39.1"
 opt-level = 3
 lto = "thin"
 codegen-units = 1
-strip = "debuginfo"
+debug = 0
+strip = "none"

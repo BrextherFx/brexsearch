@@ -1,6 +1,9 @@
 use std::fs;
 use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
+use windows::core::{w, HSTRING, PCWSTR};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use winreg::enums::*;
 use winreg::RegKey;
 
@@ -59,9 +62,17 @@ impl ProtocolRegistrationService {
         if let Some(p) = current_exe_path {
             let _ = Self::ensure_user_capabilities_registered(p);
         }
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", "ms-settings:defaultapps"])
-            .spawn();
+        let target = HSTRING::from("ms-settings:defaultapps");
+        unsafe {
+            let _ = ShellExecuteW(
+                None,
+                w!("open"),
+                PCWSTR(target.as_ptr()),
+                None,
+                None,
+                SW_SHOWNORMAL,
+            );
+        }
     }
 }
 

@@ -1,5 +1,5 @@
 #define MyAppName "BrexSearch"
-#define MyAppVersion "1.0.35"
+#define MyAppVersion "1.0.36"
 #define MyAppPublisher "BrexSearch Contributors"
 #define MyAppExeName "BrexSearch.exe"
 #define MyAppProgId "BrexSearchHTML"
@@ -10,6 +10,16 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
+AppPublisherURL=https://github.com/BrextherFx/brexsearch
+AppSupportURL=https://github.com/BrextherFx/brexsearch/releases
+VersionInfoVersion={#MyAppVersion}.0
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoDescription={#MyAppName} Web Browser Setup
+VersionInfoTextVersion={#MyAppVersion}
+VersionInfoProductName={#MyAppName}
+VersionInfoProductVersion={#MyAppVersion}
+VersionInfoCopyright=Copyright (c) 2026 BrexSearch Contributors
+VersionInfoOriginalFileName=BrexSearchSetup-{#MyAppVersion}-win-x64.exe
 DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
@@ -24,10 +34,14 @@ OutputDir=..\dist
 OutputBaseFilename=BrexSearchSetup-{#MyAppVersion}-win-x64
 SetupIconFile=..\assets\icons\Search.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
-Compression=zip
+Compression=none
 SolidCompression=no
 WizardStyle=modern dynamic
 MinVersion=10.0.17763
+#ifdef SignToolCmd
+SignedUninstaller=yes
+SignTool={#SignToolCmd}
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

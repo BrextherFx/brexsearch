@@ -67,10 +67,10 @@ fn main() {
                  BLOCK \"040904b0\"\n\
                  BEGIN\n\
                    VALUE \"CompanyName\", \"BrexSearch Contributors\"\n\
-                   VALUE \"FileDescription\", \"BrexSearch\"\n\
+                   VALUE \"FileDescription\", \"BrexSearch Web Browser\"\n\
                    VALUE \"FileVersion\", \"{version_escaped}\"\n\
                    VALUE \"InternalName\", \"BrexSearch\"\n\
-                   VALUE \"LegalCopyright\", \"Copyright (C) 2026 BrexSearch Contributors\"\n\
+                   VALUE \"LegalCopyright\", \"Copyright (C) 2026 BrexSearch Contributors (MIT)\"\n\
                    VALUE \"OriginalFilename\", \"BrexSearch.exe\"\n\
                    VALUE \"ProductName\", \"BrexSearch\"\n\
                    VALUE \"ProductVersion\", \"{version_escaped}\"\n\
