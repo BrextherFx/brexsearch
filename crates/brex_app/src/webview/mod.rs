@@ -20,7 +20,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2Controller2, ICoreWebView2Environment, ICoreWebView2Environment10,
     ICoreWebView2EnvironmentOptions, ICoreWebView2Settings4, ICoreWebView2_15, ICoreWebView2_16,
     ICoreWebView2_19, ICoreWebView2_3, ICoreWebView2_4, ICoreWebView2_7, ICoreWebView2_8,
-    COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, COREWEBVIEW2_COLOR,
+    COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, COREWEBVIEW2_COLOR,
     COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
     COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
     COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
@@ -112,6 +112,7 @@ pub struct WebViewHost {
     side_panel_aux: AuxiliaryWebView,
     last_panes: Vec<PaneBoundsSpec>,
     last_modal_hides: bool,
+    last_visible_live_tab: Option<Uuid>,
     last_preview_capture: HashMap<Uuid, std::time::Instant>,
     last_redirect_guard: HashMap<Uuid, String>,
     dns_retries: HashMap<Uuid, (String, u8)>,
@@ -151,6 +152,7 @@ impl WebViewHost {
             },
             last_panes: Vec::new(),
             last_modal_hides: false,
+            last_visible_live_tab: None,
             last_preview_capture: HashMap::new(),
             last_redirect_guard: HashMap::new(),
             dns_retries: HashMap::new(),
@@ -867,6 +869,13 @@ impl WebViewHost {
             } => {
                 self.apply_layout(panes, peek, side_panel, modal_hides_tabs);
             }
+            HostCommand::FocusTab { tab_id } => {
+                if let Some(tw) = self.tabs.get(&tab_id) {
+                    unsafe {
+                        let _ = tw.ctrl.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                    }
+                }
+            }
             HostCommand::OpenLittleWindow { url, title } => {
                 self.open_auxiliary_window(url, title, false, false);
             }
@@ -1085,10 +1094,25 @@ impl WebViewHost {
                 }
             }
             HostCommand::ApplyDuskAllTabs => {
+                let fallback_urls: std::collections::HashMap<Uuid, String> = {
+                    let g = self.app.inner.read().unwrap();
+                    g.snapshot
+                        .tabs
+                        .iter()
+                        .map(|t| (t.id, t.url.clone()))
+                        .collect()
+                };
                 let ids: Vec<(Uuid, String)> = self
                     .tabs
                     .iter()
-                    .map(|(&id, tw)| (id, tw.loaded_url.clone()))
+                    .map(|(&id, tw)| {
+                        let u = if !tw.loaded_url.is_empty() {
+                            tw.loaded_url.clone()
+                        } else {
+                            fallback_urls.get(&id).cloned().unwrap_or_default()
+                        };
+                        (id, u)
+                    })
                     .collect();
                 for (id, u) in ids {
                     let js = self.app.build_navigation_completed_script(id, &u);
@@ -1845,10 +1869,43 @@ impl WebViewHost {
                             if let Ok(w8) = w_inner.cast::<ICoreWebView2_8>() {
                                 let mut playing = BOOL(0);
                                 let _ = w8.IsDocumentPlayingAudio(&mut playing);
-                                if let Some(t) = app_aud.inner.write().unwrap().snapshot.tabs.iter_mut().find(|t| t.id == tab_id) {
-                                    t.is_playing_audio = playing.as_bool();
+                                let is_play = playing.as_bool();
+                                {
+                                    let mut g = app_aud.inner.write().unwrap();
+                                    if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == tab_id) {
+                                        t.is_playing_audio = is_play;
+                                    }
+                                    if is_play {
+                                        g.media_tab_id = Some(tab_id);
+                                        g.media_paused = false;
+                                    } else if g.media_tab_id == Some(tab_id) {
+                                        g.media_paused = true;
+                                    }
                                 }
                                 app_aud.emit(HostCommand::SyncChromeUi);
+                                if !is_play {
+                                    let app_chk = Arc::clone(&app_aud);
+                                    let h_chk = HSTRING::from("window.__searchHasActiveMedia?.() ?? false");
+                                    let _ = w_inner.ExecuteScript(
+                                        PCWSTR(h_chk.as_ptr()),
+                                        &ExecuteScriptCompletedHandler::create(Box::new(move |res, json_val| {
+                                            if res.is_ok() {
+                                                let has_media = serde_json::from_str::<bool>(&json_val).unwrap_or(false);
+                                                if !has_media {
+                                                    let mut g = app_chk.inner.write().unwrap();
+                                                    let still_not_playing = g.snapshot.tabs.iter().any(|t| t.id == tab_id && !t.is_playing_audio);
+                                                    if g.media_tab_id == Some(tab_id) && still_not_playing {
+                                                        g.media_tab_id = None;
+                                                        g.media_paused = false;
+                                                        drop(g);
+                                                        app_chk.emit(HostCommand::SyncChromeUi);
+                                                    }
+                                                }
+                                            }
+                                            Ok(())
+                                        })),
+                                    );
+                                }
                             }
                         }
                         Ok(())
@@ -1955,12 +2012,19 @@ impl WebViewHost {
         side_panel: Option<(String, RectSpec)>,
         modal_hides_tabs: bool,
     ) {
+        let was_modal_hides = self.last_modal_hides;
+        let prev_live_tab = self.last_visible_live_tab;
         self.last_panes = panes.clone();
         self.last_modal_hides = modal_hides_tabs;
 
         let active_set: HashMap<Uuid, RectSpec> =
             panes.iter().map(|p| (p.tab_id, p.rect)).collect();
-        let (errored_tabs, card_rounded): (std::collections::HashSet<Uuid>, bool) = {
+        let (errored_tabs, card_rounded, active_tid, has_preview): (
+            std::collections::HashSet<Uuid>,
+            bool,
+            Option<Uuid>,
+            bool,
+        ) = {
             let g = self.app.inner.read().unwrap();
             let errs = g
                 .snapshot
@@ -1971,8 +2035,21 @@ impl WebViewHost {
                 .collect();
             let card = g.settings.page_as_card
                 && (!g.is_fullscreen || g.settings.keep_card_in_full_screen);
-            (errs, card)
+            (errs, card, g.active_tab_id, g.live_preview_data_url.is_some())
         };
+
+        // Keep live tab visible while async CapturePreview snaps the crisp 1:1 background
+        // so opening New Tab / Omnibox never flashes dark behind the popup.
+        let defer_hide = modal_hides_tabs && !has_preview && !panes.is_empty();
+        if defer_hide {
+            let cap_tid = active_tid
+                .filter(|id| active_set.contains_key(id))
+                .or_else(|| panes.first().map(|p| p.tab_id));
+            if let Some(tid) = cap_tid {
+                self.capture_tab_preview(tid);
+            }
+        }
+        let hide_tabs_now = modal_hides_tabs && !defer_hide;
         let dpi_scale = unsafe {
             let dpi = GetDpiForWindow(self.hwnd_main);
             if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 }
@@ -2012,7 +2089,7 @@ impl WebViewHost {
 
         for (&tid, tw) in &mut self.tabs {
             unsafe {
-                if !modal_hides_tabs && !errored_tabs.contains(&tid) {
+                if !hide_tabs_now && !errored_tabs.contains(&tid) {
                     if let Some(rect) = active_set.get(&tid) {
                         let w_px = rect.width.max(1);
                         let h_px = rect.height.max(1);
@@ -2040,6 +2117,25 @@ impl WebViewHost {
                 if !tw.low_mem {
                     Self::set_webview_memory_target(&tw.wv, true);
                     tw.low_mem = true;
+                }
+            }
+        }
+
+        let next_live_tab = if hide_tabs_now || panes.is_empty() {
+            None
+        } else {
+            active_tid
+                .filter(|id| active_set.contains_key(id))
+                .or_else(|| panes.first().map(|p| p.tab_id))
+        };
+        self.last_visible_live_tab = next_live_tab;
+
+        if !hide_tabs_now && ((was_modal_hides && !hide_tabs_now) || (prev_live_tab.is_none() && next_live_tab.is_some())) {
+            if let Some(ftid) = next_live_tab {
+                if let Some(tw) = self.tabs.get(&ftid) {
+                    unsafe {
+                        let _ = tw.ctrl.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                    }
                 }
             }
         }
@@ -2168,9 +2264,12 @@ impl WebViewHost {
     }
 
     fn capture_tab_preview(&mut self, tab_id: Uuid) {
-        if let Some(last) = self.last_preview_capture.get(&tab_id) {
-            if last.elapsed().as_millis() < 600 {
-                return;
+        let already_cached = self.app.inner.read().unwrap().live_preview_data_url.is_some();
+        if already_cached {
+            if let Some(last) = self.last_preview_capture.get(&tab_id) {
+                if last.elapsed().as_millis() < 400 {
+                    return;
+                }
             }
         }
         let Some(tw) = self.tabs.get(&tab_id) else {
@@ -2185,24 +2284,30 @@ impl WebViewHost {
         let stream_clone = stream.clone();
 
         let handler = CapturePreviewCompletedHandler::create(Box::new(move |res| {
-            if res.is_ok() {
-                if let Some(png) = Self::read_istream_bytes(&stream_clone) {
-                    let b64 = base64::engine::general_purpose::STANDARD.encode(png);
-                    let mut g = app_clone.inner.write().unwrap();
-                    if g.active_tab_id == Some(tab_id) {
-                        g.live_preview_data_url = Some(format!("data:image/png;base64,{b64}"));
-                    }
-                    drop(g);
-                    app_clone.emit(HostCommand::SyncChromeUi);
+            let bytes = if res.is_ok() {
+                Self::read_istream_bytes(&stream_clone)
+            } else {
+                None
+            };
+            let data_url = bytes
+                .filter(|b| !b.is_empty())
+                .map(|jpg| format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpg)))
+                .unwrap_or_default();
+            {
+                let mut g = app_clone.inner.write().unwrap();
+                if g.modal_hides_tabs {
+                    g.live_preview_data_url = Some(data_url);
                 }
             }
+            app_clone.emit(HostCommand::SyncChromeUi);
+            app_clone.emit_layout_sync();
             Ok(())
         }));
 
         unsafe {
             let _ = tw
                 .wv
-                .CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &handler);
+                .CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, &stream, &handler);
         }
     }
 

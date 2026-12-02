@@ -25,7 +25,9 @@ use brex_data::stores::{ProfileDataManager, VaultStore};
 use brex_services::ai::{AiChatMessage, AiClient};
 use brex_services::extensions::ExtensionService;
 use brex_services::feeds::LiveFolderPoller;
-use brex_services::lifecycle::{AppReleaseInfo, TabLifecyclePolicy, UpdateChecker};
+use brex_services::lifecycle::{
+    AppReleaseInfo, TabLifecyclePolicy, UpdateCheckOutcome, UpdateChecker,
+};
 use brex_services::suggestions::SearchSuggester;
 use brex_services::sync::FolderSyncService;
 use brex_win::dpapi::DpapiSecretProtector;
@@ -152,6 +154,9 @@ pub enum HostCommand {
         side_panel: Option<(String, RectSpec)>,
         modal_hides_tabs: bool,
     },
+    FocusTab {
+        tab_id: Uuid,
+    },
     OpenLittleWindow {
         url: String,
         title: String,
@@ -229,6 +234,9 @@ pub struct CommandDto {
 pub struct ReleaseDto {
     pub version: String,
     pub build: String,
+    pub download_url: Option<String>,
+    pub html_url: Option<String>,
+    pub asset_name: Option<String>,
     pub notes: Option<String>,
 }
 
@@ -254,6 +262,8 @@ pub struct BrowserState {
     pub pre_fold_layout: Option<TabsLayout>,
     pub dusk_paused: bool,
     pub curtain_active: bool,
+    pub media_tab_id: Option<Uuid>,
+    pub media_paused: bool,
     pub agent_session_count: usize,
     pub live_preview_data_url: Option<String>,
     pub peek_url: Option<String>,
@@ -268,6 +278,10 @@ pub struct BrowserState {
     pub ai_page_injection_warning: bool,
     pub suggested_link_rule: Option<Value>,
     pub latest_release: Option<AppReleaseInfo>,
+    pub update_status: String,
+    pub update_error: Option<String>,
+    pub update_last_checked: Option<String>,
+    pub update_ready_path: Option<String>,
     pub modal_open: Option<String>,
     pub find_bar_open: bool,
     pub find_query: String,
@@ -390,6 +404,8 @@ impl AppState {
             pre_fold_layout: None,
             dusk_paused: false,
             curtain_active: false,
+            media_tab_id: None,
+            media_paused: false,
             agent_session_count: 0,
             live_preview_data_url: None,
             peek_url: None,
@@ -404,6 +420,10 @@ impl AppState {
             ai_page_injection_warning: false,
             suggested_link_rule: None,
             latest_release: None,
+            update_status: "idle".to_string(),
+            update_error: None,
+            update_last_checked: None,
+            update_ready_path: None,
             modal_open: None,
             find_bar_open: false,
             find_query: String::new(),
@@ -576,6 +596,20 @@ impl AppState {
             cache.0
         };
 
+        let media_tab = g
+            .snapshot
+            .tabs
+            .iter()
+            .find(|t| t.is_playing_audio)
+            .or_else(|| {
+                g.media_tab_id.and_then(|mid| {
+                    g.snapshot
+                        .tabs
+                        .iter()
+                        .find(|t| t.id == mid && Self::is_live_web_url(&t.url))
+                })
+            });
+
         let history_slice: &[HistoryVisit] = if g.snapshot.history.len() > 250 {
             &g.snapshot.history[..250]
         } else {
@@ -636,6 +670,13 @@ impl AppState {
             "sidebarRevealed": g.sidebar_revealed,
             "duskPaused": g.dusk_paused,
             "curtainActive": g.curtain_active,
+            "mediaPlayer": media_tab.map(|t| json!({
+                "tabId": t.id,
+                "title": t.display_title(),
+                "url": t.url,
+                "isPlaying": t.is_playing_audio,
+                "isMuted": t.is_muted,
+            })),
             "agentSessionCount": g.agent_session_count,
             "livePreviewDataUrl": if g.modal_open.is_some() { &g.live_preview_data_url } else { &None },
             "peekUrl": g.peek_url,
@@ -650,8 +691,15 @@ impl AppState {
             "latestRelease": g.latest_release.as_ref().map(|r| ReleaseDto {
                 version: r.version.clone(),
                 build: r.build.clone(),
+                download_url: r.download_url.clone(),
+                html_url: r.html_url.clone(),
+                asset_name: r.asset_name.clone(),
                 notes: r.notes.clone(),
             }),
+            "updateStatus": g.update_status,
+            "updateError": g.update_error,
+            "updateLastChecked": g.update_last_checked,
+            "updateReadyToInstall": g.update_ready_path.is_some(),
             "isDefaultBrowser": is_default_browser,
             "isWindowsHelloAvailable": self.hello_available_cache,
             "arcPresetActive": g.arc_setup_snapshot.is_some(),
@@ -973,6 +1021,10 @@ impl AppState {
                 return;
             };
             let removed = g.snapshot.tabs.remove(pos);
+            if g.media_tab_id == Some(tab_id) {
+                g.media_tab_id = None;
+                g.media_paused = false;
+            }
 
             // Clean up any split memberships
             let mut splits_to_drop = Vec::new();
@@ -1282,34 +1334,32 @@ impl AppState {
         };
 
         let mut panes = Vec::new();
-        if !modal_hides {
-            if let Some(aid) = g.active_tab_id {
-                if let Some(atab) = g.snapshot.tabs.iter().find(|t| t.id == aid) {
-                    if let Some(sid) = atab.split_id {
-                        if let Some(sp) = g.snapshot.splits.iter().find(|s| s.id == sid) {
-                            let active_focus = sp.focused_tab_id.unwrap_or(aid);
-                            for &tid in &sp.tab_ids {
-                                if let Some(tab) = g.snapshot.tabs.iter().find(|t| t.id == tid) {
-                                    if Self::is_live_web_url(&tab.url) {
-                                        if let Some(&rect) = g.pane_rects.get(&tid) {
-                                            panes.push(PaneBoundsSpec {
-                                                tab_id: tid,
-                                                rect,
-                                                active: tid == active_focus,
-                                            });
-                                        }
+        if let Some(aid) = g.active_tab_id {
+            if let Some(atab) = g.snapshot.tabs.iter().find(|t| t.id == aid) {
+                if let Some(sid) = atab.split_id {
+                    if let Some(sp) = g.snapshot.splits.iter().find(|s| s.id == sid) {
+                        let active_focus = sp.focused_tab_id.unwrap_or(aid);
+                        for &tid in &sp.tab_ids {
+                            if let Some(tab) = g.snapshot.tabs.iter().find(|t| t.id == tid) {
+                                if Self::is_live_web_url(&tab.url) {
+                                    if let Some(&rect) = g.pane_rects.get(&tid) {
+                                        panes.push(PaneBoundsSpec {
+                                            tab_id: tid,
+                                            rect,
+                                            active: tid == active_focus,
+                                        });
                                     }
                                 }
                             }
                         }
-                    } else if Self::is_live_web_url(&atab.url) {
-                        let rect = g.pane_rects.get(&aid).copied().unwrap_or(g.stage_rect);
-                        panes.push(PaneBoundsSpec {
-                            tab_id: aid,
-                            rect,
-                            active: true,
-                        });
                     }
+                } else if Self::is_live_web_url(&atab.url) {
+                    let rect = g.pane_rects.get(&aid).copied().unwrap_or(g.stage_rect);
+                    panes.push(PaneBoundsSpec {
+                        tab_id: aid,
+                        rect,
+                        active: true,
+                    });
                 }
             }
         }
@@ -1577,11 +1627,6 @@ impl AppState {
                     g.live_preview_data_url = None;
                 }
                 drop(g);
-                if let Some(tid) = self.inner.read().unwrap().active_tab_id {
-                    if msg.get("capturePreview").and_then(|v| v.as_bool()).unwrap_or(false) {
-                        self.emit(HostCommand::CaptureTabPreview { tab_id: tid });
-                    }
-                }
                 self.emit_layout_sync();
             }
             "navigate" => {
@@ -1697,6 +1742,125 @@ impl AppState {
             "select_tab" => {
                 if let Some(id) = msg.get("tabId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
                     self.select_tab(id);
+                    if msg.get("focusContent").and_then(|v| v.as_bool()).unwrap_or(false) {
+                        let is_live = self
+                            .inner
+                            .read()
+                            .unwrap()
+                            .snapshot
+                            .tabs
+                            .iter()
+                            .find(|t| t.id == id)
+                            .map(|t| Self::is_live_web_url(&t.url))
+                            .unwrap_or(false);
+                        if is_live {
+                            self.emit(HostCommand::FocusTab { tab_id: id });
+                        }
+                    }
+                }
+            }
+            "space_play_pause" => {
+                let live_tid = {
+                    let g = self.inner.read().unwrap();
+                    g.active_tab_id.filter(|aid| {
+                        g.snapshot
+                            .tabs
+                            .iter()
+                            .find(|t| t.id == *aid)
+                            .map(|t| Self::is_live_web_url(&t.url))
+                            .unwrap_or(false)
+                    })
+                };
+                if let Some(tid) = live_tid {
+                    {
+                        let mut g = self.inner.write().unwrap();
+                        if g.snapshot.tabs.iter().any(|t| t.id == tid && t.is_playing_audio) || g.media_tab_id == Some(tid) {
+                            g.media_tab_id = Some(tid);
+                        }
+                    }
+                    self.emit(HostCommand::ExecuteTabScript {
+                        tab_id: tid,
+                        script: "try{if(!window.__searchTogglePrimaryVideo?.()){const v=document.querySelector('video');if(v){v.paused?v.play().catch(()=>{}):v.pause();}}}catch{}".to_string(),
+                    });
+                    self.emit(HostCommand::FocusTab { tab_id: tid });
+                }
+            }
+            "media_control" => {
+                let action = msg.get("action").and_then(|v| v.as_str()).unwrap_or("");
+                let tid = msg
+                    .get("tabId")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                    .or_else(|| self.inner.read().unwrap().media_tab_id);
+                if let Some(id) = tid {
+                    match action {
+                        "focus" => {
+                            let target_space = self
+                                .inner
+                                .read()
+                                .unwrap()
+                                .snapshot
+                                .tabs
+                                .iter()
+                                .find(|t| t.id == id)
+                                .map(|t| t.space_id);
+                            if let Some(sid) = target_space {
+                                self.inner.write().unwrap().active_space_id = sid;
+                            }
+                            self.select_tab(id);
+                            self.emit(HostCommand::FocusTab { tab_id: id });
+                        }
+                        "mute" => {
+                            let muted = {
+                                let mut g = self.inner.write().unwrap();
+                                if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == id) {
+                                    t.is_muted = !t.is_muted;
+                                    t.is_muted
+                                } else {
+                                    false
+                                }
+                            };
+                            self.emit(HostCommand::SetTabMuted { tab_id: id, muted });
+                            self.emit(HostCommand::SyncChromeUi);
+                        }
+                        "toggle" => {
+                            {
+                                let mut g = self.inner.write().unwrap();
+                                g.media_tab_id = Some(id);
+                                if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == id) {
+                                    t.is_playing_audio = !t.is_playing_audio;
+                                    g.media_paused = !t.is_playing_audio;
+                                }
+                            }
+                            self.emit(HostCommand::ExecuteTabScript {
+                                tab_id: id,
+                                script: "window.__searchMediaControl?.('toggle')".to_string(),
+                            });
+                            self.emit(HostCommand::SyncChromeUi);
+                        }
+                        "prev" => {
+                            self.emit(HostCommand::ExecuteTabScript {
+                                tab_id: id,
+                                script: "window.__searchMediaControl?.('prev')".to_string(),
+                            });
+                        }
+                        "next" => {
+                            self.emit(HostCommand::ExecuteTabScript {
+                                tab_id: id,
+                                script: "window.__searchMediaControl?.('next')".to_string(),
+                            });
+                        }
+                        "dismiss" => {
+                            let mut g = self.inner.write().unwrap();
+                            if g.media_tab_id == Some(id) {
+                                g.media_tab_id = None;
+                                g.media_paused = false;
+                            }
+                            drop(g);
+                            self.emit(HostCommand::SyncChromeUi);
+                        }
+                        _ => {}
+                    }
                 }
             }
             "pane_nav" => {
@@ -2657,6 +2821,13 @@ impl AppState {
                         g.sidebar_folded = g.settings.sidebar_hides_until_edge;
                         g.sidebar_revealed = false;
                     }
+                    if patch
+                        .get("darkenLightPages")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
+                    {
+                        g.dusk_paused = false;
+                    }
                     drop(g);
                     self.persist_settings();
                     self.emit_layout_sync();
@@ -3259,7 +3430,17 @@ impl AppState {
                 }
             }
             "sync_now" => self.sync_now(),
-            "check_updates" => self.check_updates_async(),
+            "check_updates" => self.check_updates_async_with_feedback(true),
+            "install_update" => self.install_update_async(),
+            "dismiss_update_banner" => {
+                let mut g = self.inner.write().unwrap();
+                if let Some(rel) = g.latest_release.as_ref() {
+                    g.settings.update_hidden_build = Some(rel.version.clone());
+                }
+                drop(g);
+                self.persist_settings();
+                self.emit(HostCommand::SyncChromeUi);
+            }
             "set_default_browser" => {
                 let exe = std::env::current_exe()
                     .ok()
@@ -3634,8 +3815,16 @@ impl AppState {
                         .and_then(|t| url::Url::parse(&t.url).ok())
                         .and_then(|u| u.host_str().map(str::to_string))
                 };
-                if let Some(h) = host {
-                    let mut g = self.inner.write().unwrap();
+                let mut g = self.inner.write().unwrap();
+                if !g.settings.darken_light_pages || g.dusk_paused {
+                    g.settings.darken_light_pages = true;
+                    g.dusk_paused = false;
+                    if let Some(h) = host {
+                        g.settings
+                            .dusk_disabled_hosts
+                            .retain(|x| !x.eq_ignore_ascii_case(&h));
+                    }
+                } else if let Some(h) = host {
                     if let Some(pos) = g
                         .settings
                         .dusk_disabled_hosts
@@ -3646,11 +3835,13 @@ impl AppState {
                     } else {
                         g.settings.dusk_disabled_hosts.push(h);
                     }
-                    drop(g);
-                    self.persist_settings();
-                    self.emit(HostCommand::ApplyDuskAllTabs);
-                    self.emit(HostCommand::SyncChromeUi);
+                } else {
+                    g.settings.darken_light_pages = false;
                 }
+                drop(g);
+                self.persist_settings();
+                self.emit(HostCommand::ApplyDuskAllTabs);
+                self.emit(HostCommand::SyncChromeUi);
             }
             "view.duskPause" => {
                 self.inner.write().unwrap().dusk_paused = !self.inner.read().unwrap().dusk_paused;
@@ -4078,11 +4269,202 @@ impl AppState {
     }
 
     pub fn check_updates_async(self: &Arc<Self>) {
+        self.check_updates_async_with_feedback(false);
+    }
+
+    pub fn check_updates_async_with_feedback(self: &Arc<Self>, manual: bool) {
+        {
+            let mut g = self.inner.write().unwrap();
+            if g.update_status == "checking" || g.update_status == "downloading" {
+                return;
+            }
+            g.update_status = "checking".to_string();
+            g.update_error = None;
+        }
+        self.emit(HostCommand::SyncChromeUi);
+
         let this = Arc::clone(self);
         tokio::spawn(async move {
-            let rel = this.update_checker.check_for_update(APP_VERSION, None).await;
-            this.inner.write().unwrap().latest_release = rel;
+            let outcome = this
+                .update_checker
+                .check_with_outcome(APP_VERSION, None)
+                .await;
+            let now_label = chrono::Local::now().format("%H:%M").to_string();
+            let auto_download_rel: Option<AppReleaseInfo> = {
+                let mut g = this.inner.write().unwrap();
+                g.update_last_checked = Some(now_label);
+                match outcome {
+                    UpdateCheckOutcome::UpToDate => {
+                        g.latest_release = None;
+                        g.update_ready_path = None;
+                        g.update_error = None;
+                        g.update_status = "up_to_date".to_string();
+                        if manual {
+                            g.transient_toast =
+                                Some(format!("BrexSearch {APP_VERSION} is up to date."));
+                        }
+                        None
+                    }
+                    UpdateCheckOutcome::Available(rel) => {
+                        let new_ver = rel.version.clone();
+                        let same_cached = g
+                            .latest_release
+                            .as_ref()
+                            .map(|prev| prev.version == new_ver)
+                            .unwrap_or(false)
+                            && g.update_ready_path
+                                .as_deref()
+                                .map(|p| std::path::Path::new(p).exists())
+                                .unwrap_or(false);
+                        if !same_cached {
+                            g.update_ready_path = None;
+                        }
+                        if g.settings.update_hidden_build.as_deref() != Some(&new_ver) {
+                            g.settings.update_hidden_build = None;
+                        }
+                        let should_pre_dl = g.settings.updates_auto_install
+                            && !same_cached
+                            && rel.download_url.is_some()
+                            && rel
+                                .asset_name
+                                .as_deref()
+                                .map(|n| n.to_ascii_lowercase().ends_with(".exe"))
+                                .unwrap_or(false);
+                        g.latest_release = Some(rel.clone());
+                        g.update_error = None;
+                        if same_cached {
+                            g.update_status = "ready".to_string();
+                        } else if should_pre_dl {
+                            g.update_status = "downloading".to_string();
+                        } else {
+                            g.update_status = "available".to_string();
+                            if manual {
+                                g.transient_toast =
+                                    Some(format!("Update available: BrexSearch v{new_ver}"));
+                            }
+                        }
+                        if should_pre_dl { Some(rel) } else { None }
+                    }
+                    UpdateCheckOutcome::Error(err) => {
+                        g.update_status = "error".to_string();
+                        g.update_error = Some(err);
+                        if manual {
+                            g.transient_toast =
+                                Some("Could not check GitHub Releases right now.".into());
+                        }
+                        None
+                    }
+                }
+            };
             this.emit(HostCommand::SyncChromeUi);
+
+            if let Some(rel) = auto_download_rel {
+                match this.update_checker.download_and_verify(&rel).await {
+                    Ok(path) => {
+                        let mut g = this.inner.write().unwrap();
+                        g.update_ready_path = Some(path.to_string_lossy().into_owned());
+                        g.update_status = "ready".to_string();
+                        g.update_error = None;
+                        g.transient_toast = Some(format!(
+                            "BrexSearch v{} downloaded and ready to install.",
+                            rel.version
+                        ));
+                    }
+                    Err(e) => {
+                        let mut g = this.inner.write().unwrap();
+                        g.update_status = "available".to_string();
+                        g.update_error = Some(e);
+                    }
+                }
+                this.emit(HostCommand::SyncChromeUi);
+            }
+        });
+    }
+
+    pub fn install_update_async(self: &Arc<Self>) {
+        let (rel_opt, ready_opt) = {
+            let mut g = self.inner.write().unwrap();
+            if g.update_status == "downloading" {
+                return;
+            }
+            let r = g.latest_release.clone();
+            let p = g.update_ready_path.clone();
+            if r.is_some() && p.as_deref().map(|s| !std::path::Path::new(s).exists()).unwrap_or(true) {
+                g.update_status = "downloading".to_string();
+                g.update_error = None;
+            }
+            (r, p)
+        };
+        let Some(rel) = rel_opt else {
+            self.check_updates_async_with_feedback(true);
+            return;
+        };
+        self.emit(HostCommand::SyncChromeUi);
+
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            let pkg_path = if let Some(cached) = ready_opt.filter(|p| std::path::Path::new(p).exists())
+            {
+                Ok(std::path::PathBuf::from(cached))
+            } else if rel.download_url.is_some() {
+                this.update_checker.download_and_verify(&rel).await
+            } else if let Some(html_url) = rel.html_url.clone() {
+                this.open_or_navigate_tab(&html_url, true, false, false, None);
+                return;
+            } else {
+                Err("No installer package available for this release".to_string())
+            };
+
+            match pkg_path {
+                Ok(path) => {
+                    let is_exe = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| e.eq_ignore_ascii_case("exe"))
+                        .unwrap_or(false);
+                    if is_exe {
+                        {
+                            let mut g = this.inner.write().unwrap();
+                            g.update_ready_path = Some(path.to_string_lossy().into_owned());
+                            g.update_status = "installing".to_string();
+                            g.update_error = None;
+                        }
+                        this.persist_all();
+                        let spawn_res = std::process::Command::new(&path)
+                            .args(["/SP-", "/SILENT", "/CLOSEAPPLICATIONS", "/RELAUNCH=1"])
+                            .spawn();
+                        if let Err(e) = spawn_res {
+                            let mut g = this.inner.write().unwrap();
+                            g.update_status = "error".to_string();
+                            g.update_error = Some(format!("Failed to launch installer: {e}"));
+                            g.transient_toast =
+                                Some("Failed to launch BrexSearch installer.".into());
+                            drop(g);
+                            this.emit(HostCommand::SyncChromeUi);
+                        } else {
+                            this.emit(HostCommand::QuitApplication);
+                        }
+                    } else {
+                        let _ = std::process::Command::new("explorer.exe")
+                            .arg(format!("/select,{}", path.display()))
+                            .spawn();
+                        let mut g = this.inner.write().unwrap();
+                        g.update_ready_path = Some(path.to_string_lossy().into_owned());
+                        g.update_status = "ready".to_string();
+                        g.transient_toast = Some("Downloaded portable update archive.".into());
+                        drop(g);
+                        this.emit(HostCommand::SyncChromeUi);
+                    }
+                }
+                Err(e) => {
+                    let mut g = this.inner.write().unwrap();
+                    g.update_status = "error".to_string();
+                    g.update_error = Some(e);
+                    g.transient_toast = Some("Update download failed.".into());
+                    drop(g);
+                    this.emit(HostCommand::SyncChromeUi);
+                }
+            }
         });
     }
 
@@ -4156,7 +4538,7 @@ impl AppState {
             .unwrap_or(false);
 
         let mut script = String::new();
-        // Shield cosmetic hide
+        // Shield cosmetic hide (idempotent style element)
         if g.settings.shield_enabled
             && !g
                 .settings
@@ -4166,9 +4548,11 @@ impl AppState {
         {
             let css = ShieldRuleEngine::build_cosmetic_hide_css(&host);
             script.push_str(&format!(
-                "(()=>{{let s=document.createElement('style');s.textContent={};(document.head||document.documentElement).appendChild(s);}})();\n",
+                "(()=>{{let el=document.getElementById('__search_shield_style')||(()=>{{let s=document.createElement('style');s.id='__search_shield_style';(document.head||document.documentElement).appendChild(s);return s;}})();el.textContent={};}})();\n",
                 serde_json::to_string(&css).unwrap_or_default()
             ));
+        } else {
+            script.push_str("document.getElementById('__search_shield_style')?.remove();\n");
         }
 
         // Dusk Darkening
@@ -4826,6 +5210,36 @@ mod tests {
             assert_eq!(t2.url, "https://rust-lang.org/");
             assert!(t2.split_id.is_some());
         }
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_sidebar_media_player_pill_state_and_controls() {
+        let (app, dir) = temp_app();
+        let tid = app.open_or_navigate_tab("https://www.youtube.com/watch?v=demo", true, false, false, None);
+        {
+            let mut g = app.inner.write().unwrap();
+            if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == tid) {
+                t.is_playing_audio = true;
+            }
+            g.media_tab_id = Some(tid);
+        }
+
+        let state_on = app.compute_state_json();
+        assert_eq!(state_on["mediaPlayer"]["tabId"], tid.to_string());
+        assert_eq!(state_on["mediaPlayer"]["isPlaying"], true);
+        assert_eq!(state_on["mediaPlayer"]["isMuted"], false);
+
+        app.handle_webview_message(&json!({ "type": "media_control", "tabId": tid, "action": "mute" }).to_string(), None);
+        app.handle_webview_message(&json!({ "type": "media_control", "tabId": tid, "action": "toggle" }).to_string(), None);
+        let state_paused = app.compute_state_json();
+        assert_eq!(state_paused["mediaPlayer"]["isMuted"], true);
+        assert_eq!(state_paused["mediaPlayer"]["isPlaying"], false);
+
+        app.handle_webview_message(&json!({ "type": "media_control", "tabId": tid, "action": "dismiss" }).to_string(), None);
+        let state_cleared = app.compute_state_json();
+        assert!(state_cleared["mediaPlayer"].is_null());
 
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -140,6 +140,12 @@
     home: '<path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
     arrowUp: '<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>',
     importIcon: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+    mediaRewind: '<polygon points="11 18 3 12 11 6 11 18" fill="currentColor" stroke="none"/><polygon points="21 18 13 12 21 6 21 18" fill="currentColor" stroke="none"/>',
+    mediaPlay: '<polygon points="7 4 20 12 7 20 7 4" fill="currentColor" stroke="none"/>',
+    mediaPause: '<rect x="6" y="4" width="4.2" height="16" rx="1.4" fill="currentColor" stroke="none"/><rect x="13.8" y="4" width="4.2" height="16" rx="1.4" fill="currentColor" stroke="none"/>',
+    mediaForward: '<polygon points="13 18 21 12 13 6 13 18" fill="currentColor" stroke="none"/><polygon points="3 18 11 12 3 6 3 18" fill="currentColor" stroke="none"/>',
+    mediaVolOn: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>',
+    mediaVolOff: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/>',
   };
 
   const LOGOMARK_SVG = `<svg viewBox="0 0 608 276" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M137.66 0H469.443C545.471 0.00013198 607.103 61.6325 607.104 137.66C607.104 213.688 545.471 275.321 469.443 275.321H137.66C61.6323 275.321 0 213.688 0 137.66C0.00016085 61.6325 61.6325 0.000140192 137.66 0ZM78 52V224H162C200 224 226 205 226 175C226 154 212 138 191 132C208 126 220 112 220 94C220 67 196 52 158 52H78ZM103 75H154C179 75 193 84 193 99C193 114 179 124 154 124H103V75ZM103 146H158C184 146 199 156 199 174C199 191 184 201 158 201H103V146Z"/></svg>`;
@@ -574,7 +580,8 @@
           post({ type: "close_tab", tabId: id });
           return;
         }
-        post({ type: "select_tab", tabId: id });
+        el.blur?.();
+        post({ type: "select_tab", tabId: id, focusContent: true });
       });
       el.addEventListener("dblclick", () => {
         if (sets.doubleClickToRename) {
@@ -734,6 +741,38 @@
       el.addEventListener("click", () => post({ type: "navigate", input: el.dataset.openUrl, newTab: true }))
     );
 
+    // Compact Mini Media Control Pill above Sidebar Footer
+    const mediaEl = document.getElementById("sidebar-media-pill");
+    if (mediaEl) {
+      const mp = s.mediaPlayer;
+      mediaEl.classList.toggle("hidden", !mp);
+      if (mp) {
+        const key = `${mp.tabId}|${mp.url}|${mp.isPlaying}|${mp.isMuted}|${mp.title}`;
+        if (mediaEl.dataset.mediaKey !== key) {
+          mediaEl.dataset.mediaKey = key;
+          mediaEl.innerHTML = `
+            <button type="button" class="media-pill-btn media-pill-fav" id="mp-focus" title="Switch to ${esc(mp.title || mp.url)}">${renderFaviconImg(mp.url, mp.title || "Media", 16)}</button>
+            <button type="button" class="media-pill-btn media-pill-sec" id="mp-prev" title="Rewind 10s / Previous">${icon("mediaRewind")}</button>
+            <button type="button" class="media-pill-btn media-pill-play" id="mp-play" title="${mp.isPlaying ? "Pause" : "Play"}">${icon(mp.isPlaying ? "mediaPause" : "mediaPlay")}</button>
+            <button type="button" class="media-pill-btn media-pill-sec" id="mp-next" title="Forward 10s / Next">${icon("mediaForward")}</button>
+            <button type="button" class="media-pill-btn" id="mp-mute" title="${mp.isMuted ? "Unmute" : "Mute"}">${icon(mp.isMuted ? "mediaVolOff" : "mediaVolOn")}</button>
+          `;
+          mediaEl.querySelector("#mp-focus").onclick = () => post({ type: "media_control", tabId: mp.tabId, action: "focus" });
+          mediaEl.querySelector("#mp-prev").onclick = () => post({ type: "media_control", tabId: mp.tabId, action: "prev" });
+          mediaEl.querySelector("#mp-play").onclick = () => post({ type: "media_control", tabId: mp.tabId, action: "toggle" });
+          mediaEl.querySelector("#mp-next").onclick = () => post({ type: "media_control", tabId: mp.tabId, action: "next" });
+          mediaEl.querySelector("#mp-mute").onclick = () => post({ type: "media_control", tabId: mp.tabId, action: "mute" });
+          mediaEl.oncontextmenu = (e) => {
+            e.preventDefault();
+            post({ type: "media_control", tabId: mp.tabId, action: "dismiss" });
+          };
+        }
+      } else {
+        mediaEl.dataset.mediaKey = "";
+        mediaEl.innerHTML = "";
+      }
+    }
+
     // Image 5 optional Bottom-Left Home & Bookmarks Shortcuts + Space Dots + Footer Tools
     const leftNav = document.getElementById("footer-left-nav");
     if (leftNav) {
@@ -766,7 +805,7 @@
             `<button class="space-dot ${sp.id === s.activeSpaceId ? "active" : ""}" style="background:${esc(sp.colourHex)}" data-space="${sp.id}" title="${esc(sp.name)}"></button>`
         )
         .join("") +
-      `<button class="icon-btn" id="btn-add-space" style="width:22px;height:22px" title="Space Options / New Space">${icon("plus")}</button>`;
+      `<button class="icon-btn" id="btn-add-space" style="width:20px;height:20px;flex-shrink:0" title="Space Options / New Space">${icon("plus")}</button>`;
 
     dotsEl.querySelectorAll("[data-space]").forEach((d) => {
       d.addEventListener("click", () => post({ type: "select_space", spaceId: d.dataset.space }));
@@ -793,6 +832,12 @@
 
     const footerEl = document.getElementById("footer-tools");
     const activeDl = (s.downloads || []).some((d) => d.state === "downloading");
+    const activeHost = hostOf(s.tabs?.find((t) => t.id === s.activeTabId)?.url || "");
+    const duskDisabledForHost = activeHost
+      ? (sets.duskDisabledHosts || []).some((h) => h.toLowerCase() === activeHost.toLowerCase())
+      : false;
+    const duskActiveHere = Boolean(sets.darkenLightPages && !s.duskPaused && !duskDisabledForHost);
+
     footerEl.innerHTML = `
       ${
         sets.alwaysShowDownloadsButton || (s.downloads || []).length > 0
@@ -800,7 +845,7 @@
           : ""
       }
       <button class="icon-btn" id="btn-priv-tab" title="New Private Tab (Ctrl+Shift+N)">${icon("private")}</button>
-      <button class="icon-btn ${sets.darkenLightPages && !s.duskPaused ? "active" : ""}" id="btn-dusk-tog" title="Toggle Dusk Darkening (Ctrl+Shift+D)">${icon("dusk")}</button>
+      <button class="icon-btn ${duskActiveHere ? "active" : ""}" id="btn-dusk-tog" title="Toggle Dusk Darkening (Ctrl+Shift+D)">${icon("dusk")}</button>
       ${
         sets.aiEnabled
           ? `<button class="icon-btn ${sets.showSidePanel ? "active" : ""}" id="btn-ai-tog" title="AI Assistant & Side Panel (Ctrl+Alt+S)">${icon("ai")}</button>`
@@ -814,7 +859,16 @@
     });
     footerEl.querySelector("#btn-priv-tab").addEventListener("click", () => post({ type: "new_tab", private: true }));
     footerEl.querySelector("#btn-dusk-tog").addEventListener("click", () => {
-      post({ type: "update_settings", patch: { darkenLightPages: !sets.darkenLightPages } });
+      const nextOn = !duskActiveHere;
+      const filteredHosts = activeHost
+        ? (sets.duskDisabledHosts || []).filter((h) => h.toLowerCase() !== activeHost.toLowerCase())
+        : sets.duskDisabledHosts || [];
+      post({
+        type: "update_settings",
+        patch: nextOn
+          ? { darkenLightPages: true, darkenPaused: false, duskDisabledHosts: filteredHosts }
+          : { darkenLightPages: false },
+      });
     });
     footerEl.querySelector("#btn-ai-tog")?.addEventListener("click", () => {
       post({ type: "trigger_command", commandId: "view.sitePanel" });
@@ -1278,17 +1332,7 @@
       el.innerHTML = `
         ${buildHomeBackdropHtml(effectiveSets)}
         <div class="home-content home-hero-horizon">
-          <button type="button" class="horizon-announce-pill" id="btn-home-setup-pill">
-            <span>BrexSearch ${esc(s.version || "1.0.32")} · Glass &amp; Privacy</span>
-            <span class="horizon-announce-link">Setup Guide &rsaquo;</span>
-          </button>
-          <h1 class="horizon-title">
-            Search the web
-            <span class="horizon-title-sub">without clutter or tracking.</span>
-          </h1>
-          <p class="horizon-desc">
-            Switch between Spaces cleanly, split pages side-by-side with live Search, and browse inside a native Rust glass shell.
-          </p>
+          <div class="horizon-clean-mark" aria-label="BrexSearch">${LOGOMARK_SVG}</div>
           <div class="home-composer-card" id="home-omnibox-trigger">
             <input id="home-input" class="home-composer-input" placeholder="Search ${esc(engLabel)}, enter a website URL, or >command…" value="${esc(typedDraft)}" autocomplete="off" />
             <div class="home-composer-foot">
@@ -1743,11 +1787,62 @@
     if (stat) stat.textContent = state.findCount > 0 ? `${state.findIndex}/${state.findCount}` : "0/0";
   }
 
+  function describeUpdateStatus(s) {
+    const st = s.updateStatus || "idle";
+    const rel = s.latestRelease;
+    const checkedSuffix = s.updateLastChecked ? ` · Last checked ${s.updateLastChecked}` : "";
+    if (st === "checking") return "Checking GitHub Releases for updates…";
+    if (st === "downloading") {
+      return `Downloading BrexSearch v${rel?.version || ""}…`;
+    }
+    if (st === "installing") return `Launching installer for v${rel?.version || ""}…`;
+    if (rel) {
+      const readyTag = s.updateReadyToInstall ? "Ready to install" : "Available on GitHub Releases";
+      return `Update v${rel.version} · ${readyTag}${rel.build ? ` (${rel.build})` : ""}`;
+    }
+    if (st === "error") {
+      return `Current version ${s.version} · Update check failed${s.updateError ? `: ${s.updateError}` : ""}`;
+    }
+    if (st === "up_to_date") {
+      return `Up to date · Current version ${s.version}${checkedSuffix}`;
+    }
+    return `Current version ${s.version}${checkedSuffix}`;
+  }
+
   function renderToastAndBubble(s) {
     const lb = document.getElementById("link-bubble");
     const showL = Boolean(s.hoveredLink && s.settings.showHoveredLinkBubble);
     lb.classList.toggle("hidden", !showL);
     if (showL) lb.textContent = s.hoveredLink;
+
+    const ub = document.getElementById("update-banner");
+    if (ub) {
+      const rel = s.latestRelease;
+      const hiddenVer = s.settings?.updateHiddenBuild;
+      const showUpd = Boolean(rel && s.settings?.showUpdateReady && hiddenVer !== rel.version);
+      ub.classList.toggle("hidden", !showUpd);
+      if (showUpd) {
+        const key = `${rel.version}|${s.updateStatus}|${Boolean(s.updateReadyToInstall)}`;
+        if (ub.dataset.renderKey !== key) {
+          ub.dataset.renderKey = key;
+          const busy = s.updateStatus === "downloading" || s.updateStatus === "installing";
+          const btnText =
+            s.updateStatus === "downloading"
+              ? "Downloading…"
+              : s.updateReadyToInstall
+              ? "Restart & Install"
+              : "Update Now";
+          ub.innerHTML = `
+            <span class="update-banner-dot"></span>
+            <span>BrexSearch <strong>v${esc(rel.version)}</strong> ${s.updateReadyToInstall ? "ready to install" : "available"}</span>
+            <button type="button" class="update-banner-btn" id="upd-banner-install" ${busy ? "disabled" : ""}>${btnText}</button>
+            <button type="button" class="update-banner-close" id="upd-banner-dismiss" title="Dismiss">${icon("close")}</button>
+          `;
+          ub.querySelector("#upd-banner-install")?.addEventListener("click", () => post({ type: "install_update" }));
+          ub.querySelector("#upd-banner-dismiss")?.addEventListener("click", () => post({ type: "dismiss_update_banner" }));
+        }
+      }
+    }
 
     const tb = document.getElementById("toast-banner");
     tb.classList.toggle("hidden", !s.transientToast);
@@ -1925,10 +2020,37 @@
             </div>
           </div>
           ${toggleRow("Enable automatic folder sync", "", sets.folderSyncEnabled, "folderSyncEnabled")}
-          <div class="card-row">
-            <div><div class="card-label">BrexSearch Updates</div><div class="card-sub">Current version ${esc(s.version)}</div></div>
-            <button class="btn" id="st-chk-upd">Check for Updates</button>
+          <div class="card-row card-row-stack">
+            <div class="card-row" style="padding:0;border:none;width:100%">
+              <div>
+                <div class="card-label">BrexSearch Updates</div>
+                <div class="card-sub">${esc(describeUpdateStatus(s))}</div>
+              </div>
+              <div class="row gap-6">
+                ${
+                  s.latestRelease
+                    ? `<button class="btn btn-primary" id="st-inst-upd" ${s.updateStatus === "downloading" || s.updateStatus === "installing" ? "disabled" : ""}>${
+                        s.updateStatus === "downloading"
+                          ? "Downloading…"
+                          : s.updateReadyToInstall
+                          ? "Restart &amp; Install"
+                          : "Download &amp; Install"
+                      }</button>`
+                    : ""
+                }
+                <button class="btn" id="st-chk-upd" ${s.updateStatus === "checking" || s.updateStatus === "downloading" ? "disabled" : ""}>${
+                  s.updateStatus === "checking" ? "Checking…" : "Check for Updates"
+                }</button>
+              </div>
+            </div>
+            ${
+              s.latestRelease?.notes
+                ? `<div class="update-notes-box">${esc(s.latestRelease.notes)}</div>`
+                : ""
+            }
           </div>
+          ${toggleRow("Automatically download updates", "Download & SHA-256 verify new GitHub Releases when available.", sets.updatesAutoInstall, "updatesAutoInstall")}
+          ${toggleRow("Show update notification banner", "Show a banner inside BrexSearch when a new version is ready.", sets.showUpdateReady, "showUpdateReady")}
           <div class="card-row">
             <div><div class="card-label">Setup &amp; Interactive Tutorial</div><div class="card-sub">Walk through theme, glass popup, Space profiles, Shield, and shortcuts step by step.</div></div>
             <button class="btn btn-primary" id="st-run-welcome">Open Setup Wizard</button>
@@ -2222,6 +2344,7 @@
     el.querySelector("#st-pick-sync")?.addEventListener("click", () => post({ type: "choose_sync_folder" }));
     el.querySelector("#st-sync-now")?.addEventListener("click", () => post({ type: "sync_now" }));
     el.querySelector("#st-chk-upd")?.addEventListener("click", () => post({ type: "check_updates" }));
+    el.querySelector("#st-inst-upd")?.addEventListener("click", () => post({ type: "install_update" }));
     el.querySelector("#st-run-welcome")?.addEventListener("click", () => {
       state.welcomeStep = 0;
       openModal("welcome");
@@ -2571,7 +2694,11 @@
     document.getElementById("overlay-layer").innerHTML = "";
     const prevImg = document.getElementById("modal-preview-bg");
     if (prevImg) prevImg.removeAttribute("src");
+    document.getElementById("modal-backdrop")?.classList.remove("clear-bg");
     document.getElementById("context-menu").classList.add("hidden");
+    if (document.activeElement && document.activeElement !== document.body) {
+      document.activeElement.blur?.();
+    }
     renderOverlay();
   }
 
@@ -2651,6 +2778,7 @@
 
     layer.classList.toggle("hidden", !active);
     backdrop.classList.toggle("hidden", !active);
+    backdrop.classList.toggle("clear-bg", state.modal === "omnibox");
 
     if (!active) {
       layer.innerHTML = "";
@@ -2658,8 +2786,13 @@
       return;
     }
 
-    if (s.livePreviewDataUrl) {
-      document.getElementById("modal-preview-bg").src = s.livePreviewDataUrl;
+    const prevImg = document.getElementById("modal-preview-bg");
+    if (prevImg) {
+      if (s.livePreviewDataUrl && s.livePreviewDataUrl.startsWith("data:")) {
+        prevImg.src = s.livePreviewDataUrl;
+      } else {
+        prevImg.removeAttribute("src");
+      }
     }
 
     layer.classList.toggle(
@@ -3992,6 +4125,23 @@
     if (e.key === "Escape") {
       if (state.modal && !IS_LAUNCHER) closeAllModals();
       else if (state.s?.findBarOpen) post({ type: "close_find_bar" });
+    } else if (
+      !IS_LAUNCHER &&
+      !state.modal &&
+      (e.code === "Space" || e.key === " ") &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !e.metaKey
+    ) {
+      const ae = document.activeElement;
+      const inField = ae && (ae.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/i.test(ae.tagName));
+      const activeTab = state.s?.tabs?.find((t) => t.id === state.s.activeTabId);
+      const isLive = Boolean(activeTab?.url && !activeTab.url.startsWith("search://") && (!activeTab.internalPage || activeTab.internalPage === "none"));
+      if (!inField && isLive) {
+        e.preventDefault();
+        ae?.blur?.();
+        post({ type: "space_play_pause" });
+      }
     }
   });
 

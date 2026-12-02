@@ -101,7 +101,34 @@ fn suggester_extensions_and_version_cmp() {
     let sugs = SearchSuggester::parse_opensearch_suggestions(r#"["rust",["rust lang","rustup","rustc"]]"#);
     assert_eq!(sugs, vec!["rust lang", "rustup", "rustc"]);
     assert_eq!(UpdateChecker::compare_versions("1.0.23", "1.0.22"), 1);
+    assert_eq!(UpdateChecker::compare_versions("v1.0.35", "1.0.34"), 1);
     assert_eq!(UpdateChecker::compare_versions("1.0.22", "1.0.22"), 0);
+
+    let gh_json: serde_json::Value = serde_json::json!({
+        "tag_name": "v1.0.35",
+        "html_url": "https://github.com/BrextherFx/brexsearch/releases/tag/v1.0.35",
+        "published_at": "2026-12-03T10:00:00Z",
+        "body": "Bug fixes and updater",
+        "assets": [
+            { "name": "CHECKSUMS.txt", "browser_download_url": "https://example.com/CHECKSUMS.txt" },
+            { "name": "BrexSearch-1.0.35-win-x64-portable.zip", "browser_download_url": "https://example.com/portable.zip" },
+            { "name": "BrexSearchSetup-1.0.35-win-x64.exe", "browser_download_url": "https://example.com/setup.exe" }
+        ]
+    });
+    let rel = UpdateChecker::parse_release_json(&gh_json, "1.0.34")
+        .unwrap()
+        .expect("should detect v1.0.35");
+    assert_eq!(rel.version, "1.0.35");
+    assert_eq!(rel.asset_name.as_deref(), Some("BrexSearchSetup-1.0.35-win-x64.exe"));
+    assert_eq!(rel.download_url.as_deref(), Some("https://example.com/setup.exe"));
+    assert_eq!(rel.checksums_url.as_deref(), Some("https://example.com/CHECKSUMS.txt"));
+    assert!(UpdateChecker::parse_release_json(&gh_json, "1.0.35").unwrap().is_none());
+
+    let ck = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  BrexSearchSetup-1.0.35-win-x64.exe\n";
+    assert_eq!(
+        UpdateChecker::parse_checksums_txt(ck, "BrexSearchSetup-1.0.35-win-x64.exe").as_deref(),
+        Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    );
 
     let ext_dir = std::env::temp_dir().join(format!("brex_ext_{}", Uuid::new_v4().simple()));
     let sample_ext = ext_dir.join("sample");

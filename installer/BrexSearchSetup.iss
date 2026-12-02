@@ -1,5 +1,5 @@
 #define MyAppName "BrexSearch"
-#define MyAppVersion "1.0.33"
+#define MyAppVersion "1.0.34"
 #define MyAppPublisher "BrexSearch Contributors"
 #define MyAppExeName "BrexSearch.exe"
 #define MyAppProgId "BrexSearchHTML"
@@ -17,6 +17,7 @@ PrivilegesRequired=lowest
 UsePreviousPrivileges=no
 CloseApplications=yes
 CloseApplicationsFilter=*.exe
+RestartApplications=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
@@ -60,3 +61,10 @@ Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueN
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Check: ShouldRelaunchAfterSilent; Flags: nowait runasoriginaluser
+
+[Code]
+function ShouldRelaunchAfterSilent: Boolean;
+begin
+  Result := (ExpandConstant('{param:RELAUNCH|0}') = '1');
+end;

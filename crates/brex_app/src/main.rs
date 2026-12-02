@@ -317,9 +317,18 @@ fn main() {
         }
     }
 
-    // Check for updates non-blockingly
+    // Check for updates non-blockingly at startup and every 4 hours
     let _sync_anchor: Mutex<()> = Mutex::new(());
     app.check_updates_async();
+    {
+        let app_upd = Arc::clone(&app);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(4 * 3600)).await;
+                app_upd.check_updates_async();
+            }
+        });
+    }
 
     // Run Win32 UI STA event loop
     run_message_loop();

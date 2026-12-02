@@ -314,7 +314,7 @@ dependencies = [
 
 [[package]]
 name = "brex_app"
-version = "1.0.33"
+version = "1.0.34"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -337,7 +337,7 @@ dependencies = [
 
 [[package]]
 name = "brex_core"
-version = "1.0.33"
+version = "1.0.34"
 dependencies = [
  "anyhow",
  "chrono",
@@ -352,7 +352,7 @@ dependencies = [
 
 [[package]]
 name = "brex_data"
-version = "1.0.33"
+version = "1.0.34"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -369,7 +369,7 @@ dependencies = [
 
 [[package]]
 name = "brex_services"
-version = "1.0.33"
+version = "1.0.34"
 dependencies = [
  "anyhow",
  "brex_core",
@@ -388,7 +388,7 @@ dependencies = [
 
 [[package]]
 name = "brex_win"
-version = "1.0.33"
+version = "1.0.34"
 dependencies = [
  "anyhow",
  "brex_core",
