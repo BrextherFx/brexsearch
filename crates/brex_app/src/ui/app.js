@@ -43,6 +43,11 @@
     newRssModal: false,
     lastModalClosedMs: 0,
     renderedInternalKey: "",
+    aiConfigOpen: false,
+    deckEditing: false,
+    deckPresenting: false,
+    dialDragging: false,
+    justDraggedDial: false,
   };
 
   const KIND_LABELS = {
@@ -798,14 +803,17 @@
 
     // Space Dots + Crisp SVG Footer Tools
     const dotsEl = document.getElementById("space-dots");
-    dotsEl.innerHTML =
-      s.spaces
-        .map(
-          (sp) =>
-            `<button class="space-dot ${sp.id === s.activeSpaceId ? "active" : ""}" style="background:${esc(sp.colourHex)}" data-space="${sp.id}" title="${esc(sp.name)}"></button>`
-        )
-        .join("") +
-      `<button class="icon-btn" id="btn-add-space" style="width:20px;height:20px;flex-shrink:0" title="Space Options / New Space">${icon("plus")}</button>`;
+    dotsEl.innerHTML = `
+      <div class="space-dots-scroll">
+        ${s.spaces
+          .map(
+            (sp) =>
+              `<button class="space-dot ${sp.id === s.activeSpaceId ? "active" : ""}" style="background:${esc(sp.colourHex)}" data-space="${sp.id}" title="${esc(sp.name)}"></button>`
+          )
+          .join("")}
+      </div>
+      <button class="icon-btn" id="btn-add-space" title="Space Options / New Space">${icon("plus")}</button>
+    `;
 
     dotsEl.querySelectorAll("[data-space]").forEach((d) => {
       d.addEventListener("click", () => post({ type: "select_space", spaceId: d.dataset.space }));
@@ -846,11 +854,6 @@
       }
       <button class="icon-btn" id="btn-priv-tab" title="New Private Tab (Ctrl+Shift+N)">${icon("private")}</button>
       <button class="icon-btn ${duskActiveHere ? "active" : ""}" id="btn-dusk-tog" title="Toggle Dusk Darkening (Ctrl+Shift+D)">${icon("dusk")}</button>
-      ${
-        sets.aiEnabled
-          ? `<button class="icon-btn ${sets.showSidePanel ? "active" : ""}" id="btn-ai-tog" title="AI Assistant & Side Panel (Ctrl+Alt+S)">${icon("ai")}</button>`
-          : ""
-      }
       <button class="icon-btn" id="btn-settings" title="Settings (Ctrl+,)">${icon("settings")}</button>
     `;
     footerEl.querySelector("#btn-dl-pop")?.addEventListener("click", () => {
@@ -869,9 +872,6 @@
           ? { darkenLightPages: true, darkenPaused: false, duskDisabledHosts: filteredHosts }
           : { darkenLightPages: false },
       });
-    });
-    footerEl.querySelector("#btn-ai-tog")?.addEventListener("click", () => {
-      post({ type: "trigger_command", commandId: "view.sitePanel" });
     });
     footerEl.querySelector("#btn-settings").addEventListener("click", () => {
       post({ type: "trigger_command", commandId: "app.settings" });
@@ -1053,8 +1053,8 @@
     tbRight.innerHTML = `
       ${nextMeeting ? `<button class="meeting-countdown-pill" id="btn-next-meeting" title="Open ${esc(nextMeeting.title)} Split">${icon("history")}<span>${esc(nextMeeting.title)} · ${nextMeeting.minsLeft <= 0 ? "Now" : `${nextMeeting.minsLeft}m`}</span></button>` : ""}
       <button class="icon-btn" id="btn-hub-quick" title="Meetings & Split Layouts">${icon("split")}</button>
-      <button class="icon-btn" id="btn-decks-quick" title="Presentation Decks">${icon("reader")}</button>
-      <button class="icon-btn ${sets.showSidePanel ? "active" : ""}" id="btn-ai-quick" title="AI Assistant (Ctrl+Alt+S)">${icon("ai")}</button>
+      <button class="icon-btn" id="btn-decks-quick" title="Decks Studio">${icon("reader")}</button>
+      ${sets.aiEnabled ? `<button class="icon-btn ${sets.showSidePanel ? "active" : ""}" id="btn-ai-quick" title="AI Assistant (Ctrl+Alt+S)">${icon("ai")}</button>` : ""}
       ${!sets.hideExtensionsButton && s.extensions?.length ? `<button class="icon-btn" id="btn-ext-quick" title="Extensions">${icon("puzzle")}</button>` : ""}
       ${!sets.hideBookmarksButton ? `<button class="icon-btn" id="btn-bm-quick" title="Bookmark Page">${icon("bookmark")}</button>` : ""}
       <button class="icon-btn" id="btn-switcher-quick" title="Switch Tabs (Ctrl+K)">${icon("layers")}</button>
@@ -1069,7 +1069,7 @@
     });
     tbRight.querySelector("#btn-hub-quick").addEventListener("click", () => openModal("workspacehub"));
     tbRight.querySelector("#btn-decks-quick").addEventListener("click", () => openModal("decks"));
-    tbRight.querySelector("#btn-ai-quick").addEventListener("click", () => {
+    tbRight.querySelector("#btn-ai-quick")?.addEventListener("click", () => {
       post({ type: sets.showSidePanel ? "close_side_panel" : "open_side_panel", url: "ai://assistant" });
     });
     tbRight.querySelector("#btn-ext-quick")?.addEventListener("click", () => {
@@ -1646,6 +1646,22 @@
     });
   }
 
+  function formatAiTextHtml(raw) {
+    return esc(raw || "")
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  }
+
+  const AI_PROVIDER_SHORT = {
+    local: "Local",
+    gemini: "Gemini",
+    openAi: "OpenAI",
+    anthropic: "Claude",
+    openRouter: "OpenRouter",
+    ollama: "Ollama",
+    lmStudio: "LM Studio",
+  };
+
   function renderSidePanel(s) {
     const sp = document.getElementById("side-panel");
     const show = s.settings.showSidePanel;
@@ -1653,18 +1669,31 @@
     if (!show) return;
 
     const isAi = !s.settings.sidePanelCurrentUrl || s.settings.sidePanelCurrentUrl.startsWith("ai://");
+    const prov = s.settings.aiProvider || "local";
+    const needsCloudKey = ["anthropic", "openAi", "gemini", "openRouter"].includes(prov);
+    const hasKey = Boolean(s.aiKeysConfigured?.[prov]);
+
     const hdr = document.getElementById("side-panel-header");
     hdr.innerHTML = `
       <div class="row gap-6">
         <span class="addr-icon" style="color:var(--accent)">${icon(isAi ? "ai" : "panel")}</span>
-        <strong style="font-size:12.5px">${isAi ? "Assistant" : "Side Panel"}</strong>
+        <strong style="font-size:12.5px">${isAi ? "AI Assistant" : "Side Panel"}</strong>
+        ${
+          isAi
+            ? `<button type="button" class="ai-model-chip" id="sp-ai-model-btn" title="Switch model or API key">${esc(AI_PROVIDER_SHORT[prov] || "Local")}${needsCloudKey && !hasKey ? " · Key needed" : ""}</button>`
+            : ""
+        }
       </div>
       <div class="row gap-4">
-        <button class="icon-btn" id="sp-ai-clear" title="Clear conversation">${icon("trash")}</button>
+        ${isAi ? `<button class="icon-btn" id="sp-ai-clear" title="Clear conversation">${icon("trash")}</button>` : ""}
         <button class="icon-btn" id="sp-close" title="Close">${icon("close")}</button>
       </div>
     `;
-    hdr.querySelector("#sp-ai-clear").onclick = () => post({ type: "ai_clear" });
+    hdr.querySelector("#sp-ai-model-btn")?.addEventListener("click", () => {
+      state.aiConfigOpen = !state.aiConfigOpen;
+      renderSidePanel(state.s);
+    });
+    hdr.querySelector("#sp-ai-clear")?.addEventListener("click", () => post({ type: "ai_clear" }));
     hdr.querySelector("#sp-close").onclick = () => post({ type: "close_side_panel" });
 
     const body = document.getElementById("side-panel-body");
@@ -1674,16 +1703,14 @@
     }
 
     const ctx = s.aiPageContext || {};
-    const prov = s.settings.aiProvider || "local";
-    const needsCloudKey = ["anthropic", "openAi", "gemini", "openRouter"].includes(prov);
-    const hasKey = Boolean(s.aiKeysConfigured?.[prov]);
+    const activeTab = s.tabs?.find((t) => t.id === s.activeTabId);
 
     if (!body.querySelector("#ai-prompt-input")) {
       body.innerHTML = `
-        <div class="ai-provider-bar">
+        <div id="ai-sp-config" class="ai-provider-bar hidden">
           <div class="row gap-6">
             <select id="ai-sp-provider" class="select" style="flex:1;height:28px;font-size:11.5px">
-              <option value="local">Local Built-in / Loopback</option>
+              <option value="local">Local Built-in</option>
               <option value="gemini">Google Gemini</option>
               <option value="openAi">OpenAI</option>
               <option value="anthropic">Anthropic Claude</option>
@@ -1691,70 +1718,97 @@
               <option value="ollama">Ollama (Local)</option>
               <option value="lmStudio">LM Studio (Local)</option>
             </select>
-            <button class="btn" id="btn-ai-summarize" style="height:28px;padding:0 9px;font-size:11.5px">Summarize</button>
-            <button class="btn" id="btn-ai-deck" style="height:28px;padding:0 9px;font-size:11.5px" title="Turn workspace context into slides">Deck</button>
+            <button type="button" class="btn" id="ai-sp-cfg-done" style="height:28px;padding:0 9px;font-size:11px">Done</button>
           </div>
           <div id="ai-sp-key-row" class="ai-key-box hidden">
             <input id="ai-sp-key-inp" type="password" class="input" style="flex:1;height:26px;font-size:11.5px" placeholder="Paste API key…" />
             <button id="ai-sp-key-save" class="btn btn-primary" style="height:26px;padding:0 9px;font-size:11.5px">Save</button>
           </div>
         </div>
-        <div class="card-row" style="padding:7px 10px;border:1px solid var(--border-subtle);border-radius:9px">
-          <div style="min-width:0;flex:1" id="ai-page-meta"></div>
-        </div>
+        <div class="ai-context-chip" id="ai-page-meta"></div>
         <div id="ai-inj-wrap"></div>
         <div class="ai-messages" id="ai-msg-scroll"></div>
-        <div class="row gap-6">
-          <input id="ai-prompt-input" class="input" style="flex:1" placeholder="Ask about this page or workspace…" />
-          <button class="btn btn-primary" id="ai-send-btn">Ask</button>
+        <div class="ai-quick-chips">
+          <button type="button" class="ai-quick-chip" id="btn-ai-summarize">Summarize Page</button>
+          <button type="button" class="ai-quick-chip" id="btn-ai-takeaways">Key Takeaways</button>
+          <button type="button" class="ai-quick-chip" id="btn-ai-deck">Create Deck</button>
+        </div>
+        <div class="ai-composer-card">
+          <textarea id="ai-prompt-input" rows="1" class="ai-composer-input" placeholder="Ask about this page…"></textarea>
+          <button type="button" class="ai-composer-send" id="ai-send-btn" title="Send (Enter)">${icon("arrowUp")}</button>
         </div>
       `;
       body.querySelector("#ai-sp-provider").onchange = (e) =>
         post({ type: "update_settings", patch: { aiProvider: e.target.value } });
+      body.querySelector("#ai-sp-cfg-done").onclick = () => {
+        state.aiConfigOpen = false;
+        renderSidePanel(state.s);
+      };
       body.querySelector("#ai-sp-key-save").onclick = () => {
         const kInp = body.querySelector("#ai-sp-key-inp");
         if (kInp.value.trim()) {
           const curProv = body.querySelector("#ai-sp-provider").value;
           post({ type: "save_ai_key", provider: curProv, apiKey: kInp.value.trim() });
           kInp.value = "";
+          state.aiConfigOpen = false;
         }
       };
       body.querySelector("#btn-ai-summarize").onclick = () => post({ type: "ai_summarize" });
+      body.querySelector("#btn-ai-takeaways").onclick = () =>
+        post({ type: "ai_send", prompt: "Extract 5 concise key takeaways from this page." });
       body.querySelector("#btn-ai-deck").onclick = () => {
         post({ type: "generate_deck", topic: state.s?.tabs?.find((t) => t.id === state.s?.activeTabId)?.title || "" });
         openModal("decks");
       };
       const aiInp = body.querySelector("#ai-prompt-input");
       const sendAi = () => {
-        if (aiInp.value.trim()) {
-          post({ type: "ai_send", prompt: aiInp.value.trim() });
+        const v = aiInp.value.trim();
+        if (v) {
+          post({ type: "ai_send", prompt: v });
           aiInp.value = "";
+          aiInp.style.height = "22px";
         }
       };
       body.querySelector("#ai-send-btn").onclick = sendAi;
-      aiInp.addEventListener("keydown", (e) => e.key === "Enter" && sendAi());
+      aiInp.addEventListener("input", () => {
+        aiInp.style.height = "22px";
+        aiInp.style.height = `${Math.min(92, aiInp.scrollHeight)}px`;
+      });
+      aiInp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          sendAi();
+        }
+      });
     }
 
+    const cfgEl = body.querySelector("#ai-sp-config");
+    if (cfgEl) cfgEl.classList.toggle("hidden", !(state.aiConfigOpen || (needsCloudKey && !hasKey)));
     const provSel = body.querySelector("#ai-sp-provider");
     if (provSel && provSel.value !== prov) provSel.value = prov;
     const keyRow = body.querySelector("#ai-sp-key-row");
-    if (keyRow) keyRow.classList.toggle("hidden", !needsCloudKey || hasKey);
+    if (keyRow) keyRow.classList.toggle("hidden", !needsCloudKey);
 
-    body.querySelector("#ai-page-meta").innerHTML = `
-      <div style="font-size:11.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(ctx.title || "Active Workspace")}</div>
-      <div style="font-size:10.5px;color:var(--text-muted)">${needsCloudKey ? (hasKey ? "✓ Key saved encrypted" : "Paste key above to connect") : "Built-in Local Analyzer ready"}</div>
-    `;
+    const metaEl = body.querySelector("#ai-page-meta");
+    if (metaEl) {
+      const pageTitle = ctx.title || activeTab?.title || "Active Workspace";
+      const pageUrl = ctx.url || activeTab?.url || "";
+      metaEl.innerHTML = `
+        ${pageUrl && !pageUrl.startsWith("search://") ? renderFaviconImg(pageUrl, pageTitle, 13) : `<span class="addr-icon">${icon("globe")}</span>`}
+        <span class="ai-context-title">${esc(pageTitle)}</span>
+      `;
+    }
     body.querySelector("#ai-inj-wrap").innerHTML = ctx.injectionWarning
-      ? `<div class="injection-warn">Page text contains instruction-like phrases. BrexSearch fences page text strictly as untrusted data.</div>`
+      ? `<div class="injection-warn">Page text contains instruction-like phrases. Treated strictly as untrusted data.</div>`
       : "";
-    body.querySelector("#ai-send-btn").textContent = s.aiStreaming ? "…" : "Ask";
+    body.querySelector("#ai-send-btn").disabled = Boolean(s.aiStreaming);
     const sc = body.querySelector("#ai-msg-scroll");
     const msgs = s.aiMessages || [];
     sc.innerHTML =
       (msgs.length === 0 && !s.aiStreaming
-        ? `<div class="ai-msg assistant" style="opacity:0.8">Ask a question about this page, click <strong>Summarize</strong>, or generate a presentation with <strong>Deck</strong>.</div>`
-        : msgs.map((m) => `<div class="ai-msg ${m.role === "user" ? "user" : "assistant"}">${esc(m.content)}</div>`).join("")) +
-      (s.aiStreaming ? `<div class="ai-msg assistant">${esc(s.aiStreamBuffer || "Thinking…")}</div>` : "");
+        ? `<div class="ai-msg assistant" style="opacity:0.86">Ask anything about <strong>${esc(ctx.title || "this tab")}</strong> or pick a quick action below.</div>`
+        : msgs.map((m) => `<div class="ai-msg ${m.role === "user" ? "user" : "assistant"}">${formatAiTextHtml(m.content)}</div>`).join("")) +
+      (s.aiStreaming ? `<div class="ai-msg assistant">${formatAiTextHtml(s.aiStreamBuffer || "Thinking…")}</div>` : "");
     sc.scrollTop = sc.scrollHeight;
   }
 
@@ -2690,6 +2744,10 @@
     state.omniboxTargetTabId = null;
     state.omniboxNewTab = false;
     state.contextMenuOpen = false;
+    state.deckEditing = false;
+    state.deckPresenting = false;
+    state.dialDragging = false;
+    state.justDraggedDial = false;
     state.lastModalClosedMs = Date.now();
     document.getElementById("overlay-layer").innerHTML = "";
     const prevImg = document.getElementById("modal-preview-bg");
@@ -2727,7 +2785,7 @@
             ? `<div>
             <div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:6px">Group Color</div>
             <div class="row gap-8" style="flex-wrap:wrap">
-              ${swatches.map((hex) => `<button type="button" class="dial-swatch-btn ${hex.toUpperCase() === selectedColor.toUpperCase() ? "active" : ""}" data-pr-swatch="${esc(hex)}" style="background:${esc(hex)};color:${esc(hex)}"></button>`).join("")}
+              ${swatches.map((hex) => `<span class="theme-swatch ${hex.toUpperCase() === selectedColor.toUpperCase() ? "is-selected" : ""}" data-pr-swatch="${esc(hex)}" style="--swatch:${esc(hex)};--swatch-2:${esc(hex)}"></span>`).join("")}
             </div>
           </div>`
             : ""
@@ -2750,7 +2808,7 @@
     layer.querySelectorAll("[data-pr-swatch]").forEach((btn) => {
       btn.onclick = () => {
         selectedColor = btn.dataset.prSwatch;
-        layer.querySelectorAll("[data-pr-swatch]").forEach((b) => b.classList.toggle("active", b === btn));
+        layer.querySelectorAll("[data-pr-swatch]").forEach((b) => b.classList.toggle("is-selected", b === btn));
       };
     });
     layer.querySelector("#pr-x").onclick = closeAllModals;
@@ -3082,13 +3140,27 @@
   }
 
   function renderSpacePickerModal(s, layer) {
+    if (state.dialDragging || (document.activeElement && document.activeElement.id === "sp-name" && layer.querySelector("#sp-popover"))) {
+      return;
+    }
     const sp = s.spaces.find((x) => x.id === (state.spacePickerId || s.activeSpaceId)) || s.spaces[0];
-    const swatches = s.officialSwatches || [];
+    const swatches = (s.officialSwatches && s.officialSwatches.length)
+      ? s.officialSwatches
+      : [
+          { theme: "neutral", name: "Neutral", hex: "#e3e6ec", secondary: "#d3cdd6" },
+          { theme: "green", name: "Green", hex: "#3eb489", secondary: "#c8e8ad" },
+          { theme: "blue", name: "Blue", hex: "#3a88c4", secondary: "#cfefe9" },
+          { theme: "purple", name: "Purple", hex: "#5f5b9e", secondary: "#e2bebf" },
+          { theme: "yellow", name: "Yellow", hex: "#e3ac38", secondary: "#f9e6c0" },
+          { theme: "pink", name: "Pink", hex: "#d37b8b", secondary: "#d4d5f0" },
+          { theme: "red", name: "Red", hex: "#c1575c", secondary: "#fcd098" },
+          { theme: "orange", name: "Orange", hex: "#d87249", secondary: "#ffd1b1" },
+        ];
     const level = Math.max(0, Math.min(11, Number(sp.contrastLevel ?? 3)));
     const sbEl = document.getElementById("sidebar");
     const sbRect = sbEl ? sbEl.getBoundingClientRect() : { right: 232, left: 0, width: 232 };
     const isRight = s.settings.tabsLayout === "right";
-    const popW = 306;
+    const popW = 312;
     const posStyle =
       s.settings.tabsLayout === "top" || window.innerWidth < 540
         ? `left:50%;top:64px;transform:translateX(-50%)`
@@ -3096,38 +3168,82 @@
           ? `left:${Math.max(12, sbRect.left - popW - 12)}px;top:64px`
           : `left:${Math.min(window.innerWidth - popW - 12, Math.max(12, Math.round(sbRect.right + 10)))}px;top:64px`;
 
-    const buildTicks = (lvl, hex) =>
-      Array.from({ length: 12 }, (_, i) => {
-        const ang = ((-135 + (i * 270) / 11) * Math.PI) / 180;
-        const x1 = (76 + 63 * Math.sin(ang)).toFixed(1);
-        const y1 = (76 - 63 * Math.cos(ang)).toFixed(1);
-        const x2 = (76 + 55 * Math.sin(ang)).toFixed(1);
-        const y2 = (76 - 55 * Math.cos(ang)).toFixed(1);
-        const active = i <= lvl;
-        const star =
-          i === 11
-            ? `<text x="${(76 + 69 * Math.sin(ang)).toFixed(1)}" y="${(79 - 69 * Math.cos(ang)).toFixed(1)}" text-anchor="middle" font-size="9" fill="${lvl === 11 ? esc(hex) : "rgba(148,163,184,0.65)"}">★</text>`
-            : "";
-        return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${active ? esc(hex) : "rgba(148,163,184,0.38)"}" stroke-width="${i === 0 || i === 11 || i === 5 ? 2.4 : 1.7}" stroke-linecap="round"/>${star}`;
-      }).join("");
+    const KNOB_TICKS = [
+      [-51.28, 21.24, -55.89, 23.15],
+      [-55.5, 0, -60.5, 0],
+      [-51.28, -21.24, -55.89, -23.15],
+      [-39.24, -39.24, -42.78, -42.78],
+      [-21.24, -51.28, -23.15, -55.89],
+      [0, -53.5, 0, -62.5],
+      [21.24, -51.28, 23.15, -55.89],
+      [39.24, -39.24, 42.78, -42.78],
+      [51.28, -21.24, 55.89, -23.15],
+      [55.5, 0, 60.5, 0],
+      [51.28, 21.24, 55.89, 23.15],
+    ];
+    const STAR_POINTS = "43.13,38.63 44.25,41.59 47.41,41.74 44.94,43.72 45.78,46.77 43.13,45.03 40.48,46.77 41.32,43.72 38.85,41.74 42.01,41.59";
+
+    const SEG_RECTS = [
+      '<rect class="knob-lcd-segment" rx="0.5" x="0.9" y="0" width="4.2" height="1.6"></rect>',
+      '<rect class="knob-lcd-segment" rx="0.5" x="4.4" y="0.9" width="1.6" height="4.2"></rect>',
+      '<rect class="knob-lcd-segment" rx="0.5" x="4.4" y="6.9" width="1.6" height="4.2"></rect>',
+      '<rect class="knob-lcd-segment" rx="0.5" x="0.9" y="10.4" width="4.2" height="1.6"></rect>',
+      '<rect class="knob-lcd-segment" rx="0.5" x="0" y="6.9" width="1.6" height="4.2"></rect>',
+      '<rect class="knob-lcd-segment" rx="0.5" x="0" y="0.9" width="1.6" height="4.2"></rect>',
+      '<rect class="knob-lcd-segment" rx="0.5" x="0.9" y="5.2" width="4.2" height="1.6"></rect>',
+    ].join("");
+
+    const SEG_MAP = {
+      "0": [1, 1, 1, 1, 1, 1, 0],
+      "1": [0, 1, 1, 0, 0, 0, 0],
+      "2": [1, 1, 0, 1, 1, 0, 1],
+      "3": [1, 1, 1, 1, 0, 0, 1],
+      "4": [0, 1, 1, 0, 0, 1, 1],
+      "5": [1, 0, 1, 1, 0, 1, 1],
+      "6": [1, 0, 1, 1, 1, 1, 1],
+      "7": [1, 1, 1, 0, 0, 0, 0],
+      "8": [1, 1, 1, 1, 1, 1, 1],
+      "9": [1, 1, 1, 1, 0, 1, 1],
+    };
+
+    const activeSw = swatches.find((x) => x.hex.toUpperCase() === (sp.colourHex || "").toUpperCase());
+    const initSec = activeSw?.secondary || sp.colourHex;
 
     layer.innerHTML = `
-      <div class="space-popover" id="sp-popover" style="${posStyle}">
-        <div class="swatch-pill-bar">
-          ${swatches.map((sw) => `<button type="button" class="dial-swatch-btn ${sw.hex.toUpperCase() === sp.colourHex.toUpperCase() ? "active" : ""}" style="background:${esc(sw.hex)};color:${esc(sw.hex)}" data-swatch="${esc(sw.hex)}" title="${esc(sw.name)}"></button>`).join("")}
+      <div class="space-popover" id="sp-popover" style="${posStyle};--swatch:${esc(sp.colourHex)};--swatch-2:${esc(initSec)}">
+        <div class="theme-swatches">
+          ${swatches
+            .map((sw) => {
+              const sel = sw.hex.toUpperCase() === (sp.colourHex || "").toUpperCase();
+              return `<span class="theme-swatch ${sel ? "is-selected" : ""}" data-theme="${esc(sw.theme || sw.name)}" data-primary="${esc(sw.hex)}" data-secondary="${esc(sw.secondary || sw.hex)}" style="--swatch:${esc(sw.hex)};--swatch-2:${esc(sw.secondary || sw.hex)}" title="${esc(sw.name)}"></span>`;
+            })
+            .join("")}
         </div>
-        <div class="contrast-dial-card" id="sp-dial-card" style="--dial-color:${esc(sp.colourHex)}">
-          <div class="dial-stage" id="sp-dial-stage" title="Drag or scroll dial (0 to 11)">
-            <svg class="dial-ticks-svg" id="sp-dial-ticks" viewBox="0 0 152 152">${buildTicks(level, sp.colourHex)}</svg>
-            <div class="dial-knob" id="sp-dial-knob" style="transform:rotate(${(-135 + (level * 270) / 11).toFixed(1)}deg)">
-              <span class="dial-knob-dot"></span>
+        <div class="knob-panel" id="sp-dial-card">
+          <div class="knob" id="sp-dial-stage" style="--turn:${(-112.5 + level * 22.5).toFixed(1)}deg" title="Drag knob, scroll wheel, or click notch (0 to 11)">
+            <svg class="knob-ticks" id="sp-dial-ticks" viewBox="-66 -66 132 132">
+              ${KNOB_TICKS.map(([x1, y1, x2, y2], i) => `<line class="knob-tick ${i <= level ? "is-lit" : ""}" data-position="${i}" style="--i:${i}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"></line>`).join("")}
+              <polygon class="knob-tick knob-tick--star ${level === 11 ? "is-lit" : ""}" data-position="11" points="${STAR_POINTS}"></polygon>
+            </svg>
+            <div class="knob-body">
+              <svg class="knob-grip" id="sp-dial-knob" viewBox="-42 -42 84 84">
+                <circle class="knob-ridges knob-ridges--light" r="38.5"></circle>
+                <circle class="knob-ridges" r="38.5"></circle>
+                <circle class="knob-indicator" cy="-24.5" r="4.5"></circle>
+              </svg>
             </div>
           </div>
-          <div class="dial-readout" id="sp-dial-val">${String(level).padStart(2, "0")}</div>
+          <svg class="knob-lcd" id="sp-dial-lcd" viewBox="0 0 35 20" aria-label="Contrast level ${String(level).padStart(2, "0")}">
+            <rect class="knob-lcd-screen" x="0.25" y="0.25" width="34.5" height="19.5" rx="5.75"></rect>
+            <g transform="translate(11.2 4) skewX(-6.8)">
+              <g data-digit="0" transform="translate(0 0)">${SEG_RECTS}</g>
+              <g data-digit="1" transform="translate(8 0)">${SEG_RECTS}</g>
+            </g>
+          </svg>
         </div>
         <div class="sp-controls-card">
           <div class="row" style="justify-content:space-between;margin-bottom:8px">
-            <span style="font-size:12px;font-weight:600;color:var(--text-secondary)">Profiles & Color</span>
+            <span style="font-size:12px;font-weight:600;color:var(--text-secondary)">Profiles &amp; Color</span>
             <button class="icon-btn" id="sp-x" style="width:22px;height:22px">${icon("close")}</button>
           </div>
           <div class="sp-tabs-strip" style="margin-bottom:8px">
@@ -3144,7 +3260,6 @@
           <div class="row gap-6" style="justify-content:center;flex-wrap:wrap">
             <button class="btn" style="height:26px;padding:0 9px;font-size:11px" id="sp-toggle-signin">${sp.sharesSignIns ? "Shared Logins" : "Isolated"}</button>
             <button class="btn" style="height:26px;padding:0 9px;font-size:11px" id="sp-link-rules">${icon("link")}<span>Rules</span></button>
-            <button class="btn" style="height:26px;padding:0 9px;font-size:11px" id="sp-demo" title="Add sample Favorite tiles, Wide Pin row, Pin Folder, and Road Trip group">Demo Sidebar</button>
             ${s.spaces.length > 1 ? `<button class="btn btn-danger" style="height:26px;padding:0 9px;font-size:11px" id="sp-del">Delete</button>` : ""}
           </div>
         </div>
@@ -3152,23 +3267,65 @@
 
     let liveLvl = level;
     let liveHex = sp.colourHex;
+    let liveSec = initSec;
+    const popEl = layer.querySelector("#sp-popover");
     const dialStage = layer.querySelector("#sp-dial-stage");
-    const dialCard = layer.querySelector("#sp-dial-card");
-    const ticksSvg = layer.querySelector("#sp-dial-ticks");
-    const knob = layer.querySelector("#sp-dial-knob");
-    const valEl = layer.querySelector("#sp-dial-val");
+    const lcdSvg = layer.querySelector("#sp-dial-lcd");
 
-    const previewVisual = (lvl, hex) => {
+    const hexToRgb = (hx) => {
+      let c = (hx || "#3a88c4").replace("#", "").trim();
+      if (c.length === 3) c = c.split("").map((ch) => ch + ch).join("");
+      const n = parseInt(c, 16);
+      return Number.isNaN(n) ? [58, 136, 196] : [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    };
+    const mixHex = (h1, h2, t) => {
+      const [r1, g1, b1] = hexToRgb(h1);
+      const [r2, g2, b2] = hexToRgb(h2);
+      const k = Math.max(0, Math.min(1, t));
+      return `rgb(${Math.round(r1 + (r2 - r1) * k)}, ${Math.round(g1 + (g2 - g1) * k)}, ${Math.round(b1 + (b2 - b1) * k)})`;
+    };
+
+    const paintLcd = (lvl) => {
+      const txt = String(lvl).padStart(2, "0");
+      lcdSvg.setAttribute("aria-label", `Contrast level ${txt}`);
+      [0, 1].forEach((di) => {
+        const mask = SEG_MAP[txt[di]] || SEG_MAP["0"];
+        const rects = lcdSvg.querySelectorAll(`[data-digit="${di}"] .knob-lcd-segment`);
+        rects.forEach((el, si) => el.classList.toggle("is-on", Boolean(mask[si])));
+      });
+    };
+
+    const previewVisual = (lvl, hex, secHex) => {
       liveLvl = lvl;
       liveHex = hex;
-      dialCard.style.setProperty("--dial-color", hex);
-      knob.style.transform = `rotate(${(-135 + (lvl * 270) / 11).toFixed(1)}deg)`;
-      valEl.textContent = String(lvl).padStart(2, "0");
-      ticksSvg.innerHTML = buildTicks(lvl, hex);
-      const rs = document.documentElement.style;
-      rs.setProperty("--wash-a", hex);
-      rs.setProperty("--wash-op", String(Math.min(1, 0.24 + (lvl / 11) * 0.72)));
+      liveSec = secHex || hex;
+      popEl.style.setProperty("--swatch", hex);
+      popEl.style.setProperty("--swatch-2", liveSec);
+      dialStage.style.setProperty("--turn", `${(-112.5 + lvl * 22.5).toFixed(1)}deg`);
+      paintLcd(lvl);
+      popEl.querySelectorAll(".knob-tick").forEach((el) => {
+        const p = Number(el.dataset.position);
+        el.classList.toggle("is-lit", p === 11 ? lvl === 11 : p <= lvl);
+      });
+      if (sp.id === s.activeSpaceId) {
+        const rs = document.documentElement.style;
+        const isDark = document.documentElement.dataset.look !== "light";
+        const ratio = lvl / 11;
+        const clearAmt = Math.max(0, Math.min(1, Number(s.settings?.glassClear ?? 0.35)));
+        const baseOp = isDark ? 0.86 + ratio * 0.14 : 0.88 + ratio * 0.12;
+        const effOp = s.settings?.glassEnabled ? Math.max(0.22, baseOp * (1 - clearAmt * 0.62)) : 1.0;
+        if (isDark) {
+          rs.setProperty("--wash-a", mixHex(hex, "#111520", 0.88 - ratio * 0.64));
+          rs.setProperty("--wash-b", mixHex(mixHex(liveSec, hex, 0.35), "#0A0D14", 0.92 - ratio * 0.56));
+        } else {
+          rs.setProperty("--wash-a", mixHex(hex, "#F8FAFC", 0.86 - ratio * 0.78));
+          rs.setProperty("--wash-b", mixHex(liveSec, "#E2E8F0", 0.90 - ratio * 0.76));
+        }
+        rs.setProperty("--wash-op", String(effOp));
+      }
     };
+
+    paintLcd(level);
 
     layer.querySelector("#sp-x").onclick = closeAllModals;
     layer.querySelectorAll("[data-sp-pick]").forEach((b) => {
@@ -3187,13 +3344,22 @@
         },
       });
     };
-    layer.querySelectorAll("[data-swatch]").forEach((b) => {
+    layer.querySelectorAll(".theme-swatch").forEach((b) => {
       b.onclick = () => {
-        const hex = b.dataset.swatch;
-        layer.querySelectorAll("[data-swatch]").forEach((x) => x.classList.toggle("active", x === b));
-        previewVisual(liveLvl, hex);
+        const hex = b.dataset.primary;
+        const sec = b.dataset.secondary || hex;
+        layer.querySelectorAll(".theme-swatch").forEach((x) => x.classList.toggle("is-selected", x === b));
+        previewVisual(liveLvl, hex, sec);
         post({ type: "update_space", spaceId: sp.id, colourHex: hex, contrastLevel: liveLvl });
       };
+    });
+    popEl.querySelectorAll(".knob-tick[data-position]").forEach((tk) => {
+      tk.addEventListener("mousedown", (e) => {
+        e.stopPropagation();
+        const pos = Number(tk.dataset.position);
+        previewVisual(pos, liveHex, liveSec);
+        post({ type: "update_space", spaceId: sp.id, contrastLevel: pos });
+      });
     });
 
     let rafId = null;
@@ -3202,21 +3368,28 @@
       const rect = dialStage.getBoundingClientRect();
       const dx = ev.clientX - (rect.left + rect.width / 2);
       const dy = ev.clientY - (rect.top + rect.height / 2);
-      let deg = (Math.atan2(dx, -dy) * 180) / Math.PI;
-      deg = Math.max(-135, Math.min(135, deg));
-      return Math.max(0, Math.min(11, Math.round(((deg + 135) * 11) / 270)));
+      const deg = (Math.atan2(dx, -dy) * 180) / Math.PI;
+      if (deg >= -168.75 && deg <= -112.5) return 0;
+      if (deg >= 135 || deg < -168.75) return 11;
+      return Math.max(0, Math.min(11, Math.round((deg + 112.5) / 22.5)));
     };
     dialStage.onmousedown = (ev) => {
       ev.preventDefault();
+      state.dialDragging = true;
+      dialStage.classList.add("is-dragging");
       const applyEvt = (e) => {
         const next = calcLevelFromEvt(e);
         if (rafId) cancelAnimationFrame(rafId);
-        rafId = requestAnimationFrame(() => previewVisual(next, liveHex));
+        rafId = requestAnimationFrame(() => previewVisual(next, liveHex, liveSec));
       };
       applyEvt(ev);
       const up = () => {
         window.removeEventListener("mousemove", applyEvt);
         window.removeEventListener("mouseup", up);
+        state.dialDragging = false;
+        state.justDraggedDial = true;
+        setTimeout(() => { state.justDraggedDial = false; }, 120);
+        dialStage.classList.remove("is-dragging");
         post({ type: "update_space", spaceId: sp.id, contrastLevel: liveLvl });
       };
       window.addEventListener("mousemove", applyEvt);
@@ -3226,7 +3399,7 @@
       ev.preventDefault();
       const next = Math.max(0, Math.min(11, liveLvl + (ev.deltaY < 0 ? 1 : -1)));
       if (next !== liveLvl) {
-        previewVisual(next, liveHex);
+        previewVisual(next, liveHex, liveSec);
         clearTimeout(wheelTimer);
         wheelTimer = setTimeout(() => post({ type: "update_space", spaceId: sp.id, contrastLevel: liveLvl }), 140);
       }
@@ -3238,15 +3411,14 @@
     layer.querySelector("#sp-toggle-signin").onclick = () =>
       post({ type: "update_space", spaceId: sp.id, sharesSignIns: !sp.sharesSignIns });
     layer.querySelector("#sp-link-rules").onclick = () => openModal("linkrules");
-    layer.querySelector("#sp-demo").onclick = () => {
-      post({ type: "load_demo_workspace" });
-      closeAllModals();
-    };
     layer.querySelector("#sp-del")?.addEventListener("click", () => {
       post({ type: "delete_space", spaceId: sp.id });
       closeAllModals();
     });
-    layer.onclick = (e) => { if (e.target === layer) closeAllModals(); };
+    layer.onclick = (e) => {
+      if (state.justDraggedDial) return;
+      if (e.target === layer) closeAllModals();
+    };
   }
 
   function renderWorkspaceHubModal(s, layer) {
@@ -3337,58 +3509,168 @@
     const slides = activeDeck?.slides || [];
     const sIdx = Math.max(0, Math.min(slides.length - 1, state.deckSlideIdx || 0));
     const slide = slides[sIdx] || null;
+    const spTabsCount = (s.tabs || []).filter((t) => t.spaceId === s.activeSpaceId && t.url && !t.url.startsWith("search://")).length;
+    const accent = activeDeck?.accentHex || "#5f5b9e";
+    const swatches = (s.officialSwatches && s.officialSwatches.length)
+      ? s.officialSwatches
+      : [{ hex: "#3eb489" }, { hex: "#3a88c4" }, { hex: "#5f5b9e" }, { hex: "#e3ac38" }, { hex: "#d37b8b" }, { hex: "#c1575c" }, { hex: "#d87249" }];
 
-    layer.innerHTML = `<div class="modal-card" style="width:min(660px,94vw)">
-      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+    layer.innerHTML = `<div class="modal-card deck-modal-card ${state.deckPresenting ? "is-presenting" : ""}" style="--deck-accent:${esc(accent)}">
+      <div class="row deck-hide-present" style="justify-content:space-between">
         <div>
           <strong style="font-size:16px">Decks Studio</strong>
-          <div class="card-sub">Synthesize scattered workspace tabs into presentable slides</div>
+          <div class="card-sub">Turn ${spTabsCount} active tab${spTabsCount === 1 ? "" : "s"} in this Space into editable slides</div>
         </div>
         <button class="icon-btn" id="dk-x">${icon("close")}</button>
       </div>
-      <div class="row gap-6" style="margin-bottom:10px">
+      <div class="row gap-6 deck-hide-present">
         <input id="dk-topic" class="input" style="flex:1" placeholder="Topic (e.g. Q2 Product Launch Plan)…" />
         <button class="btn btn-primary" id="dk-gen">Create Deck</button>
       </div>
-      ${decks.length > 0 ? `<div class="sp-tabs-strip">${decks.map((d) => `<button type="button" class="sp-tab-chip ${activeDeck?.id === d.id ? "active" : ""}" data-dk-sel="${d.id}">${esc(d.title)}</button>`).join("")}</div>` : ""}
-      ${slide
-        ? `<div class="deck-slide-canvas" style="background:linear-gradient(145deg,color-mix(in srgb,${esc(activeDeck.accentHex)} 28%,#0f172a),#0b0e17)">
-            <div>
-              <div class="card-sub" style="margin-bottom:6px">${esc(activeDeck.subtitle)} · Slide ${sIdx + 1} / ${slides.length}</div>
-              <h3>${esc(slide.title)}</h3>
-              <ul>${slide.bullets.map((b) => `<li>${esc(b)}</li>`).join("")}</ul>
-            </div>
-            <div class="card-sub" style="margin-top:16px;opacity:0.8">Presenter Note: ${esc(slide.note)}</div>
-          </div>
-          <div class="row" style="justify-content:space-between">
-            <div class="row gap-6">
-              <button class="btn" id="dk-prev" ${sIdx <= 0 ? "disabled" : ""}>← Previous</button>
-              <button class="btn" id="dk-next" ${sIdx >= slides.length - 1 ? "disabled" : ""}>Next →</button>
-            </div>
-            <div class="row gap-6">
-              <button class="btn" id="dk-copy">Copy Markdown</button>
-              <button class="btn btn-danger" id="dk-del">Delete</button>
-            </div>
-          </div>`
-        : `<div class="card-sub" style="padding:26px;text-align:center">Enter a topic or click "Create Deck" to turn open workspace tabs into clean slides.</div>`}
+      ${
+        decks.length > 0
+          ? `<div class="sp-tabs-strip deck-hide-present" style="margin-bottom:2px">
+              ${decks.map((d) => `<button type="button" class="sp-tab-chip ${activeDeck?.id === d.id ? "active" : ""}" data-dk-sel="${d.id}">${esc(d.title)}</button>`).join("")}
+            </div>`
+          : ""
+      }
+      ${
+        slide
+          ? `<div class="deck-studio-grid">
+              <div class="deck-slide-rail deck-hide-present">
+                ${slides
+                  .map(
+                    (sl, i) => `<button type="button" class="deck-thumb-btn ${i === sIdx ? "active" : ""}" data-dk-go="${i}">
+                      <span class="deck-thumb-num">${String(i + 1).padStart(2, "0")}</span>
+                      <span class="deck-thumb-title">${esc(sl.title)}</span>
+                    </button>`
+                  )
+                  .join("")}
+                <button type="button" class="btn" id="dk-add-slide" style="margin-top:4px;font-size:11.5px;height:28px">+ Add Slide</button>
+              </div>
+              <div class="deck-stage-wrap">
+                <div class="deck-slide-canvas">
+                  ${
+                    state.deckEditing
+                      ? `<div style="display:flex;flex-direction:column;gap:8px;height:100%">
+                          <div class="deck-slide-kicker">Editing Slide ${sIdx + 1} / ${slides.length}</div>
+                          <input id="dk-ed-title" class="input" value="${esc(slide.title)}" placeholder="Slide title…" />
+                          <textarea id="dk-ed-bullets" class="input" style="flex:1;min-height:110px;padding:8px 10px;resize:none;line-height:1.45" placeholder="One bullet per line…">${esc((slide.bullets || []).join("\n"))}</textarea>
+                          <input id="dk-ed-note" class="input" value="${esc(slide.note || "")}" placeholder="Presenter note…" />
+                          <div class="row gap-6" style="justify-content:flex-end">
+                            <button type="button" class="btn" id="dk-ed-cancel">Cancel</button>
+                            <button type="button" class="btn btn-primary" id="dk-ed-save">Save Slide</button>
+                          </div>
+                        </div>`
+                      : `<div>
+                          <div class="deck-slide-kicker">${esc(activeDeck.subtitle)} · Slide ${String(sIdx + 1).padStart(2, "0")} / ${String(slides.length).padStart(2, "0")}</div>
+                          <h3>${esc(slide.title)}</h3>
+                          <ul>${(slide.bullets || []).map((b) => `<li>${esc(b)}</li>`).join("")}</ul>
+                        </div>
+                        <div class="deck-note-bar">${esc(slide.note || "Presenter Note")}</div>`
+                  }
+                </div>
+                <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+                  <div class="row gap-6">
+                    <button type="button" class="btn" id="dk-prev" ${sIdx <= 0 ? "disabled" : ""}>← Prev</button>
+                    <button type="button" class="btn" id="dk-next" ${sIdx >= slides.length - 1 ? "disabled" : ""}>Next →</button>
+                    <button type="button" class="btn ${state.deckPresenting ? "btn-primary" : ""}" id="dk-present">${state.deckPresenting ? "Exit Present" : "Present"}</button>
+                  </div>
+                  <div class="row gap-6 deck-hide-present">
+                    <div class="deck-accent-dots" title="Deck Accent Color">
+                      ${swatches.slice(1).map((sw) => `<button type="button" class="deck-accent-dot ${sw.hex.toUpperCase() === accent.toUpperCase() ? "active" : ""}" style="background:${esc(sw.hex)}" data-dk-acc="${esc(sw.hex)}"></button>`).join("")}
+                    </div>
+                    <button type="button" class="btn" id="dk-edit">${state.deckEditing ? "Done" : "Edit Slide"}</button>
+                    <button type="button" class="btn" id="dk-copy">Copy MD</button>
+                    <button type="button" class="btn btn-danger" id="dk-del">Delete</button>
+                  </div>
+                </div>
+              </div>
+            </div>`
+          : `<div class="card-sub" style="padding:36px;text-align:center">Enter a topic or click <strong>Create Deck</strong> to turn open tabs into clean widescreen slides.</div>`
+      }
     </div>`;
 
-    layer.querySelector("#dk-x").onclick = closeAllModals;
-    layer.querySelector("#dk-gen").onclick = () => {
-      state.deckSlideIdx = 0;
-      post({ type: "generate_deck", topic: layer.querySelector("#dk-topic").value });
+    const closeDecks = () => {
+      state.deckEditing = false;
+      state.deckPresenting = false;
+      closeAllModals();
     };
-    layer.querySelectorAll("[data-dk-sel]").forEach((b) => {
-      b.onclick = () => { state.activeDeckId = b.dataset.dkSel; state.deckSlideIdx = 0; renderDecksModal(s, layer); };
+    layer.querySelector("#dk-x")?.addEventListener("click", closeDecks);
+    const genDeck = () => {
+      state.deckSlideIdx = 0;
+      state.deckEditing = false;
+      post({ type: "generate_deck", topic: layer.querySelector("#dk-topic")?.value || "" });
+    };
+    layer.querySelector("#dk-gen")?.addEventListener("click", genDeck);
+    layer.querySelector("#dk-topic")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") genDeck();
     });
-    layer.querySelector("#dk-prev")?.addEventListener("click", () => { state.deckSlideIdx = Math.max(0, sIdx - 1); renderDecksModal(s, layer); });
-    layer.querySelector("#dk-next")?.addEventListener("click", () => { state.deckSlideIdx = Math.min(slides.length - 1, sIdx + 1); renderDecksModal(s, layer); });
-    layer.querySelector("#dk-copy")?.addEventListener("click", () => {
+    layer.querySelectorAll("[data-dk-sel]").forEach((b) => {
+      b.onclick = () => {
+        state.activeDeckId = b.dataset.dkSel;
+        state.deckSlideIdx = 0;
+        state.deckEditing = false;
+        renderDecksModal(s, layer);
+      };
+    });
+    layer.querySelectorAll("[data-dk-go]").forEach((b) => {
+      b.onclick = () => {
+        state.deckSlideIdx = Number(b.dataset.dkGo || 0);
+        state.deckEditing = false;
+        renderDecksModal(s, layer);
+      };
+    });
+    layer.querySelector("#dk-add-slide")?.addEventListener("click", () => {
+      state.deckSlideIdx = slides.length;
+      state.deckEditing = false;
+      post({ type: "update_deck", deckId: activeDeck.id, addSlide: true });
+    });
+    layer.querySelector("#dk-prev")?.addEventListener("click", () => {
+      state.deckSlideIdx = Math.max(0, sIdx - 1);
+      state.deckEditing = false;
+      renderDecksModal(s, layer);
+    });
+    layer.querySelector("#dk-next")?.addEventListener("click", () => {
+      state.deckSlideIdx = Math.min(slides.length - 1, sIdx + 1);
+      state.deckEditing = false;
+      renderDecksModal(s, layer);
+    });
+    layer.querySelector("#dk-present")?.addEventListener("click", () => {
+      state.deckPresenting = !state.deckPresenting;
+      state.deckEditing = false;
+      renderDecksModal(s, layer);
+    });
+    layer.querySelector("#dk-edit")?.addEventListener("click", () => {
+      state.deckEditing = !state.deckEditing;
+      renderDecksModal(s, layer);
+    });
+    layer.querySelector("#dk-ed-cancel")?.addEventListener("click", () => {
+      state.deckEditing = false;
+      renderDecksModal(s, layer);
+    });
+    layer.querySelector("#dk-ed-save")?.addEventListener("click", () => {
+      const title = layer.querySelector("#dk-ed-title")?.value?.trim() || slide.title;
+      const bullets = (layer.querySelector("#dk-ed-bullets")?.value || "").split("\n").map((x) => x.trim()).filter(Boolean);
+      const note = layer.querySelector("#dk-ed-note")?.value?.trim() || "";
+      state.deckEditing = false;
+      post({ type: "update_deck", deckId: activeDeck.id, slideIndex: sIdx, title, bullets, note });
+    });
+    layer.querySelectorAll("[data-dk-acc]").forEach((b) => {
+      b.onclick = () => post({ type: "update_deck", deckId: activeDeck.id, accentHex: b.dataset.dkAcc });
+    });
+    layer.querySelector("#dk-copy")?.addEventListener("click", (ev) => {
       const md = `# ${activeDeck.title}\n\n` + slides.map((sl, i) => `## ${i + 1}. ${sl.title}\n` + sl.bullets.map((x) => `- ${x}`).join("\n")).join("\n\n");
       navigator.clipboard?.writeText(md).catch(() => {});
+      ev.target.textContent = "Copied ✓";
+      setTimeout(() => { if (ev.target) ev.target.textContent = "Copy MD"; }, 1400);
     });
-    layer.querySelector("#dk-del")?.addEventListener("click", () => post({ type: "delete_deck", deckId: activeDeck.id }));
-    layer.onclick = (e) => { if (e.target === layer) closeAllModals(); };
+    layer.querySelector("#dk-del")?.addEventListener("click", () => {
+      state.deckEditing = false;
+      state.deckPresenting = false;
+      post({ type: "delete_deck", deckId: activeDeck.id });
+    });
+    layer.onclick = (e) => { if (e.target === layer) closeDecks(); };
   }
 
   function renderLinkRulesModal(s, layer) {
@@ -4123,8 +4405,22 @@
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      if (state.modal && !IS_LAUNCHER) closeAllModals();
-      else if (state.s?.findBarOpen) post({ type: "close_find_bar" });
+      if (state.modal === "decks" && state.deckPresenting) {
+        state.deckPresenting = false;
+        renderOverlay();
+      } else if (state.modal && !IS_LAUNCHER) {
+        closeAllModals();
+      } else if (state.s?.findBarOpen) {
+        post({ type: "close_find_bar" });
+      }
+    } else if (
+      state.modal === "decks" &&
+      !state.deckEditing &&
+      (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+      !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)
+    ) {
+      e.preventDefault();
+      document.getElementById(e.key === "ArrowLeft" ? "dk-prev" : "dk-next")?.click();
     } else if (
       !IS_LAUNCHER &&
       !state.modal &&

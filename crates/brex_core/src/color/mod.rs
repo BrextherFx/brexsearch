@@ -9,14 +9,25 @@ pub struct OkLabColor {
 }
 
 pub const OFFICIAL_SPACE_SWATCHES: &[(&str, &str)] = &[
-    ("Stone", "#D8DBE2"),
-    ("Mint", "#37B288"),
-    ("Blue", "#3B82F6"),
-    ("Indigo", "#6366F1"),
-    ("Amber", "#EAB308"),
-    ("Rose", "#EC4899"),
-    ("Crimson", "#DC2626"),
-    ("Ember", "#EA580C"),
+    ("Neutral", "#E3E6EC"),
+    ("Green", "#3EB489"),
+    ("Blue", "#3A88C4"),
+    ("Purple", "#5F5B9E"),
+    ("Yellow", "#E3AC38"),
+    ("Pink", "#D37B8B"),
+    ("Red", "#C1575C"),
+    ("Orange", "#D87249"),
+];
+
+pub const OFFICIAL_SPACE_SWATCH_PAIRS: &[(&str, &str, &str, &str)] = &[
+    ("neutral", "Neutral", "#e3e6ec", "#d3cdd6"),
+    ("green", "Green", "#3eb489", "#c8e8ad"),
+    ("blue", "Blue", "#3a88c4", "#cfefe9"),
+    ("purple", "Purple", "#5f5b9e", "#e2bebf"),
+    ("yellow", "Yellow", "#e3ac38", "#f9e6c0"),
+    ("pink", "Pink", "#d37b8b", "#d4d5f0"),
+    ("red", "Red", "#c1575c", "#fcd098"),
+    ("orange", "Orange", "#d87249", "#ffd1b1"),
 ];
 
 impl OkLabColor {
@@ -139,25 +150,39 @@ impl OkLabColor {
         )
     }
 
+    pub fn secondary_for_hex(primary_hex: &str) -> &str {
+        for (_, _, p, s) in OFFICIAL_SPACE_SWATCH_PAIRS {
+            if p.eq_ignore_ascii_case(primary_hex.trim()) {
+                return s;
+            }
+        }
+        primary_hex
+    }
+
     pub fn resolve_adaptive_wash_level(
         space_hex: &str,
         contrast_level: u8,
         dark_theme: bool,
     ) -> (String, String, f64) {
         let lvl = (contrast_level.min(11) as f64) / 11.0;
+        let sec = Self::secondary_for_hex(space_hex);
         if dark_theme {
-            let t1 = 0.90 - lvl * 0.48; // 0.90 subtle dark -> 0.42 rich saturated (up to 11)
-            let t2 = 0.95 - lvl * 0.38;
+            // Level 0 = quiet slate tint; Level 11 = rich deep dual-tone Space atmosphere
+            let t1 = 0.88 - lvl * 0.64;
+            let t2 = 0.92 - lvl * 0.56;
             let c1 = Self::lerp_hex(space_hex, "#111520", t1);
-            let c2 = Self::lerp_hex(space_hex, "#0A0D14", t2);
-            let op = 0.88 + lvl * 0.12;
+            let sec_dark = Self::lerp_hex(sec, space_hex, 0.35);
+            let sec_dark_hex = Self::to_hex(sec_dark.0, sec_dark.1, sec_dark.2);
+            let c2 = Self::lerp_hex(&sec_dark_hex, "#0A0D14", t2);
+            let op = 0.86 + lvl * 0.14;
             return (Self::to_hex(c1.0, c1.1, c1.2), Self::to_hex(c2.0, c2.1, c2.2), op);
         }
-        let t1 = 0.88 - lvl * 0.72; // 0.88 airy -> 0.16 vivid tint at 11
-        let t2 = 0.92 - lvl * 0.60;
+        // Level 0 = airy neutral paper; Level 11 = lush primary -> secondary gradient
+        let t1 = 0.86 - lvl * 0.78;
+        let t2 = 0.90 - lvl * 0.76;
         let l1 = Self::lerp_hex(space_hex, "#F8FAFC", t1);
-        let l2 = Self::lerp_hex(space_hex, "#E2E8F0", t2);
-        let op = 0.88 + lvl * 0.11;
+        let l2 = Self::lerp_hex(sec, "#E2E8F0", t2);
+        let op = 0.88 + lvl * 0.12;
         (Self::to_hex(l1.0, l1.1, l1.2), Self::to_hex(l2.0, l2.1, l2.2), op)
     }
 

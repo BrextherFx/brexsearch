@@ -2,7 +2,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 
-use brex_core::color::{OkLabColor, OFFICIAL_SPACE_SWATCHES};
+use brex_core::color::{OkLabColor, OFFICIAL_SPACE_SWATCH_PAIRS};
 use brex_core::commands::{BrowserCommand, CommandRegistry};
 use brex_core::models::{
     AiProviderKind, AppSettings, ArchivedTab, ArcSetupSnapshot, BookmarkNode, DeckSlide,
@@ -582,9 +582,11 @@ impl AppState {
             ai_keys_configured.insert(p.camel_name().to_string(), has_key);
         }
 
-        let swatches: Vec<Value> = OFFICIAL_SPACE_SWATCHES
+        let swatches: Vec<Value> = OFFICIAL_SPACE_SWATCH_PAIRS
             .iter()
-            .map(|(n, hex)| json!({ "name": n, "hex": hex }))
+            .map(|(theme, n, hex, sec)| {
+                json!({ "theme": theme, "name": n, "hex": hex, "secondary": sec })
+            })
             .collect();
 
         let is_default_browser = {
@@ -2646,6 +2648,53 @@ impl AppState {
             "delete_deck" => {
                 if let Some(did) = msg.get("deckId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
                     self.inner.write().unwrap().snapshot.decks.retain(|d| d.id != did);
+                    self.persist_snapshot();
+                    self.emit(HostCommand::SyncChromeUi);
+                }
+            }
+            "update_deck" => {
+                if let Some(did) = msg.get("deckId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
+                    let mut g = self.inner.write().unwrap();
+                    if let Some(dk) = g.snapshot.decks.iter_mut().find(|d| d.id == did) {
+                        if let Some(hex) = msg.get("accentHex").and_then(|v| v.as_str()) {
+                            dk.accent_hex = hex.to_string();
+                        }
+                        if let Some(add_slide) = msg.get("addSlide").and_then(|v| v.as_bool()) {
+                            if add_slide {
+                                let num = dk.slides.len() + 1;
+                                dk.slides.push(DeckSlide {
+                                    title: format!("Slide {num} — Key Point"),
+                                    bullets: vec![
+                                        "Add key insight or decision".to_string(),
+                                        "Attach supporting workspace link".to_string(),
+                                    ],
+                                    note: "Speaker note".to_string(),
+                                });
+                            }
+                        }
+                        if let Some(idx) = msg.get("slideIndex").and_then(|v| v.as_u64()).map(|n| n as usize) {
+                            if let Some(sl) = dk.slides.get_mut(idx) {
+                                if let Some(t) = msg.get("title").and_then(|v| v.as_str()) {
+                                    sl.title = t.to_string();
+                                }
+                                if let Some(note) = msg.get("note").and_then(|v| v.as_str()) {
+                                    sl.note = note.to_string();
+                                }
+                                if let Some(arr) = msg.get("bullets").and_then(|v| v.as_array()) {
+                                    let clean: Vec<String> = arr
+                                        .iter()
+                                        .filter_map(|x| x.as_str())
+                                        .map(|s| s.trim().to_string())
+                                        .filter(|s| !s.is_empty())
+                                        .collect();
+                                    if !clean.is_empty() {
+                                        sl.bullets = clean;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    drop(g);
                     self.persist_snapshot();
                     self.emit(HostCommand::SyncChromeUi);
                 }
