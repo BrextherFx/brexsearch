@@ -13,8 +13,8 @@ android {
         applicationId = "com.brexther.brexsearch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10038
-        versionName = "1.0.38"
+        versionCode = 10039
+        versionName = "1.0.39"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

@@ -9,7 +9,7 @@ export function WhatsNewPage() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Sparkles size={24} style={{ color: 'var(--accent)' }} />
           <h2 style={{ fontSize: 24, fontWeight: 700 }}>
-            What&apos;s New in BrexSearch {snapshot?.version || '1.0.38'}
+            What&apos;s New in BrexSearch {snapshot?.version || '1.0.39'}
           </h2>
         </div>
 

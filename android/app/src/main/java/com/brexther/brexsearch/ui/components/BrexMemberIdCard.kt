@@ -303,7 +303,7 @@ fun BrexMemberIdCard(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("IDENTITY CARD", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp, color = inkMuted)
-                        Text(if (preview) "DRAFT · V1.0.38" else "V1.0.38", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = inkMuted)
+                        Text(if (preview) "DRAFT · V1.0.39" else "V1.0.39", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = inkMuted)
                     }
 
                     Spacer(Modifier.height(14.dp))
@@ -484,7 +484,7 @@ fun BrexMemberIdCard(
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "BREXSEARCH v1.0.38 · VERIFIED",
+                        "BREXSEARCH v1.0.39 · VERIFIED",
                         fontSize = 9.sp,
                         letterSpacing = 1.4.sp,
                         fontWeight = FontWeight.Bold,
@@ -502,6 +502,7 @@ fun BrexMemberIdCard(
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = if (!isDarkVariant) Color(0x33FFFFFF) else Color(0x18FFFFFF),
+                    contentColor = Color.White,
                     border = BorderStroke(1.dp, Color(0x30FFFFFF)),
                     modifier = Modifier.clickable {
                         variant = "chrome"
@@ -520,6 +521,7 @@ fun BrexMemberIdCard(
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = if (isDarkVariant) Color(0x33FFFFFF) else Color(0x18FFFFFF),
+                    contentColor = Color.White,
                     border = BorderStroke(1.dp, Color(0x30FFFFFF)),
                     modifier = Modifier.clickable {
                         variant = "obsidian"
@@ -626,7 +628,7 @@ private fun shareMemberCardBitmap(
             letterSpacing = 0.14f
         }
         c.drawText("BREXSEARCH IDENTITY CARD", 48f, 76f, titlePaint)
-        c.drawText("V1.0.38", 560f, 76f, titlePaint)
+        c.drawText("V1.0.39", 560f, 76f, titlePaint)
 
         val name = identity.firstName.ifBlank { "Explorer" }
         val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

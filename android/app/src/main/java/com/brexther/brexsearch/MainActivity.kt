@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -31,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Bookmark
@@ -40,7 +42,6 @@ import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
@@ -53,6 +54,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -61,6 +63,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -158,6 +161,20 @@ class MainActivity : FragmentActivity() {
                 activeSpace = state.activeSpace,
                 isSystemDark = sysDark,
             ) { isDarkUi, wash ->
+                LaunchedEffect(isDarkUi) {
+                    enableEdgeToEdge(
+                        statusBarStyle = if (isDarkUi) {
+                            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                        },
+                        navigationBarStyle = if (isDarkUi) {
+                            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                        },
+                    )
+                }
                 BrexRootContainer(
                     state = state,
                     vm = vm,
@@ -232,6 +249,7 @@ private fun BrexRootContainer(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
     ) { _ ->
         Box(
             modifier = Modifier
@@ -244,6 +262,7 @@ private fun BrexRootContainer(
                 val barSlot: @Composable () -> Unit = {
                     BrowserNavBar(
                         tab = activeTab,
+                        isDarkUi = isDarkUi,
                         spaceTabCount = state.spaceTabs.size,
                         shieldLevel = settings.shieldLevel,
                         isBookmarked = state.workspace.bookmarks.any { it.url == activeTab.url },
@@ -523,6 +542,7 @@ private fun BrexRootContainer(
                 ) {
                     Surface(
                         color = Color(0xEA080A10),
+                        contentColor = Color.White,
                         modifier = Modifier.fillMaxSize().clickable { vm.setShowIdCardModal(false) },
                     ) {
                         Column(
@@ -612,6 +632,7 @@ private fun LiveWebViewport(
 @Composable
 private fun BrowserNavBar(
     tab: BrowserTab,
+    isDarkUi: Boolean,
     spaceTabCount: Int,
     shieldLevel: ShieldLevel,
     isBookmarked: Boolean,
@@ -636,160 +657,184 @@ private fun BrowserNavBar(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
-    Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline),
-        shape = RoundedCornerShape(22.dp),
-        shadowElevation = 8.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-            // Row 1: Omnibox Pill + Shield Counter
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.weight(1f).clickable(onClick = onOpenOmnibox),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            if (tab.isPrivate) Icons.Rounded.Lock else Icons.Rounded.Search,
-                            null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = if (tab.isHome) "Search or enter URL…" else UrlClassifier.extractHost(tab.url).ifBlank { tab.url },
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
+    val barContainer = if (isDarkUi) Color(0xEC161B28) else Color(0xF5FFFFFF)
+    val barInk = if (isDarkUi) Color(0xFFF4F6FA) else Color(0xFF121622)
+    val barBorder = if (isDarkUi) Color(0x2EFFFFFF) else Color(0x1F0F172A)
+    val pillContainer = if (isDarkUi) Color(0xFF232A3C) else Color(0xFFEAF0F8)
+    val shieldGreen = if (isDarkUi) Color(0xFF4ADE80) else Color(0xFF16A34A)
+    val shieldText = if (isDarkUi) Color(0xFFBBF7D0) else Color(0xFF166534)
+    val shieldBg = if (shieldLevel == ShieldLevel.OFF) pillContainer else if (isDarkUi) Color(0x2E22C55E) else Color(0x1F16A34A)
+    val disabledInk = barInk.copy(alpha = 0.36f)
 
-                // Live Shield Pill
-                Surface(
-                    color = if (shieldLevel == ShieldLevel.OFF) MaterialTheme.colorScheme.surfaceVariant else Color(0x2222C55E),
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.clickable(onClick = onShieldClick),
+    CompositionLocalProvider(LocalContentColor provides barInk) {
+        Surface(
+            color = barContainer,
+            contentColor = barInk,
+            border = BorderStroke(0.9.dp, barBorder),
+            shape = RoundedCornerShape(22.dp),
+            shadowElevation = 10.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                // Row 1: Omnibox Pill + Shield Counter + Reload
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    Surface(
+                        color = pillContainer,
+                        contentColor = barInk,
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.weight(1f).clickable(onClick = onOpenOmnibox),
                     ) {
-                        Icon(
-                            Icons.Rounded.Shield,
-                            null,
-                            tint = if (shieldLevel == ShieldLevel.OFF) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF22C55E),
-                            modifier = Modifier.size(15.dp),
-                        )
-                        if (tab.blockedCount > 0) {
-                            Text("${tab.blockedCount}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                if (tab.isPrivate) Icons.Rounded.Lock else Icons.Rounded.Search,
+                                null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = if (tab.isHome) "Search or enter URL…" else UrlClassifier.extractHost(tab.url).ifBlank { tab.url },
+                                color = if (tab.isHome) barInk.copy(alpha = 0.72f) else barInk,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
+
+                    // Live Shield Pill
+                    Surface(
+                        color = shieldBg,
+                        contentColor = if (shieldLevel == ShieldLevel.OFF) barInk.copy(alpha = 0.7f) else shieldText,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(0.8.dp, if (shieldLevel == ShieldLevel.OFF) Color.Transparent else shieldGreen.copy(alpha = 0.45f)),
+                        modifier = Modifier.clickable(onClick = onShieldClick),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Shield,
+                                null,
+                                tint = if (shieldLevel == ShieldLevel.OFF) barInk.copy(alpha = 0.65f) else shieldGreen,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            if (tab.blockedCount > 0) {
+                                Text(
+                                    text = "${tab.blockedCount}",
+                                    color = shieldText,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+
+                    IconButton(onClick = onReload, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Reload", tint = barInk, modifier = Modifier.size(18.dp))
+                    }
                 }
 
-                IconButton(onClick = onReload, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Reload", modifier = Modifier.size(18.dp))
-                }
-            }
-
-            // Row 2: Compact Navigation & Tool Actions
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBack, enabled = tab.canGoBack || !tab.isHome, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, modifier = Modifier.size(18.dp))
-                }
-                IconButton(onClick = onForward, enabled = tab.canGoForward, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, modifier = Modifier.size(18.dp))
-                }
-                IconButton(onClick = onHome, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.Home, null, modifier = Modifier.size(18.dp))
-                }
-                IconButton(onClick = onAiClick, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                }
-                IconButton(onClick = onManageClick, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.Tune, contentDescription = "Software Manager", modifier = Modifier.size(18.dp))
-                }
-
-                // Tabs Counter Pill
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface),
-                    modifier = Modifier.size(24.dp).clickable(onClick = onTabsClick),
+                // Row 2: Compact Navigation & Tool Actions
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text("$spaceTabCount", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                    val backEnabled = tab.canGoBack || !tab.isHome
+                    IconButton(onClick = onBack, enabled = backEnabled, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = if (backEnabled) barInk else disabledInk, modifier = Modifier.size(18.dp))
                     }
-                }
+                    IconButton(onClick = onForward, enabled = tab.canGoForward, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = if (tab.canGoForward) barInk else disabledInk, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onHome, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Home, null, tint = barInk, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onAiClick, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onManageClick, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Tune, contentDescription = "Software Manager", tint = barInk, modifier = Modifier.size(18.dp))
+                    }
 
-                Box {
-                    IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = "More tools", modifier = Modifier.size(18.dp))
+                    // Tabs Counter Pill
+                    Surface(
+                        color = Color.Transparent,
+                        contentColor = barInk,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.5.dp, barInk),
+                        modifier = Modifier.size(24.dp).clickable(onClick = onTabsClick),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("$spaceTabCount", color = barInk, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                        }
                     }
-                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                        DropdownMenuItem(
-                            text = { Text(if (isBookmarked) "Remove Bookmark" else "Bookmark Page") },
-                            leadingIcon = { Icon(if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, null) },
-                            onClick = { menuExpanded = false; onBookmarkToggle() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Save to Read Later") },
-                            leadingIcon = { Icon(Icons.Rounded.BookmarkBorder, null) },
-                            onClick = { menuExpanded = false; onReadLater() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Reader Mode") },
-                            leadingIcon = { Icon(Icons.Rounded.MenuBook, null) },
-                            onClick = { menuExpanded = false; onReaderMode() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (tab.isSplitActive) "Close Split View" else "Split View") },
-                            leadingIcon = { Icon(Icons.Rounded.ViewColumn, null) },
-                            onClick = { menuExpanded = false; onSplitToggle() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Find on Page") },
-                            leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                            onClick = { menuExpanded = false; onFindInPage() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (tab.desktopMode) "Mobile Site" else "Desktop Site") },
-                            leadingIcon = { Icon(Icons.Rounded.DesktopWindows, null) },
-                            onClick = { menuExpanded = false; onDesktopToggle() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Toggle Dusk Dark Mode") },
-                            leadingIcon = { Icon(Icons.Rounded.Palette, null) },
-                            onClick = { menuExpanded = false; onDuskToggle() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Space Color Studio") },
-                            leadingIcon = { Icon(Icons.Rounded.Palette, null) },
-                            onClick = { menuExpanded = false; onColorStudio() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Member ID Card") },
-                            leadingIcon = { Icon(Icons.Rounded.Badge, null) },
-                            onClick = { menuExpanded = false; onMemberId() },
-                        )
+
+                    Box {
+                        IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "More tools", tint = barInk, modifier = Modifier.size(18.dp))
+                        }
+                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                            DropdownMenuItem(
+                                text = { Text(if (isBookmarked) "Remove Bookmark" else "Bookmark Page") },
+                                leadingIcon = { Icon(if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, null) },
+                                onClick = { menuExpanded = false; onBookmarkToggle() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Save to Read Later") },
+                                leadingIcon = { Icon(Icons.Rounded.BookmarkBorder, null) },
+                                onClick = { menuExpanded = false; onReadLater() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Reader Mode") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, null) },
+                                onClick = { menuExpanded = false; onReaderMode() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (tab.isSplitActive) "Close Split View" else "Split View") },
+                                leadingIcon = { Icon(Icons.Rounded.ViewColumn, null) },
+                                onClick = { menuExpanded = false; onSplitToggle() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Find on Page") },
+                                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                                onClick = { menuExpanded = false; onFindInPage() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (tab.desktopMode) "Mobile Site" else "Desktop Site") },
+                                leadingIcon = { Icon(Icons.Rounded.DesktopWindows, null) },
+                                onClick = { menuExpanded = false; onDesktopToggle() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Toggle Dusk Dark Mode") },
+                                leadingIcon = { Icon(Icons.Rounded.Palette, null) },
+                                onClick = { menuExpanded = false; onDuskToggle() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Space Color Studio") },
+                                leadingIcon = { Icon(Icons.Rounded.Palette, null) },
+                                onClick = { menuExpanded = false; onColorStudio() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Member ID Card") },
+                                leadingIcon = { Icon(Icons.Rounded.Badge, null) },
+                                onClick = { menuExpanded = false; onMemberId() },
+                            )
+                        }
                     }
                 }
             }

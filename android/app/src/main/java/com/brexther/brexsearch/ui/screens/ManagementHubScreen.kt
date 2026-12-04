@@ -316,6 +316,7 @@ fun ManagementHubScreen(
                                 ws.userscripts.forEach { sc ->
                                     Surface(
                                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
@@ -663,6 +664,7 @@ fun ManagementHubScreen(
                                 if (prov.requiresKey) {
                                     Surface(
                                         color = if (hasSaved) Color(0x224ADE80) else Color(0x22FBBF24),
+                                        contentColor = if (hasSaved) Color(0xFF4ADE80) else Color(0xFFFBBF24),
                                         shape = RoundedCornerShape(999.dp),
                                     ) {
                                         Text(
@@ -707,7 +709,7 @@ fun ManagementHubScreen(
 
                         item {
                             SectionBlock("Workspace Backup & Version Info") {
-                                Text("BrexSearch Android v1.0.38 (Build 10038) · Kotlin Jetpack Compose", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("BrexSearch Android v1.0.39 (Build 10039) · Kotlin Jetpack Compose", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 OutlinedButton(
                                     onClick = {
                                         val dump = vm.exportWorkspaceJson()

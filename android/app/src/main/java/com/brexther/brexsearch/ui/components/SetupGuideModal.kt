@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -44,7 +45,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -97,33 +100,47 @@ fun SetupGuideOverlay(
     var role by remember(settings.identity.role) { mutableStateOf(settings.identity.role.ifBlank { "Developer" }) }
     var errorMsg by remember { mutableStateOf("") }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = Color(0xF50B0E16),
-        contentColor = Color(0xFFF4F6FA),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-        ) {
-            // Top Brand Bar + Skip
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+    val wizardScheme = darkColorScheme(
+        primary = MaterialTheme.colorScheme.primary,
+        onPrimary = Color.White,
+        background = Color(0xFF0B0E16),
+        surface = Color(0xFF131824),
+        surfaceVariant = Color(0xFF1D2434),
+        onBackground = Color(0xFFF4F6FA),
+        onSurface = Color(0xFFF4F6FA),
+        onSurfaceVariant = Color(0xFFA8B3C8),
+        outline = Color(0x38FFFFFF),
+    )
+
+    MaterialTheme(colorScheme = wizardScheme) {
+        CompositionLocalProvider(LocalContentColor provides Color(0xFFF4F6FA)) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = Color(0xF60B0E16),
+                contentColor = Color(0xFFF4F6FA),
             ) {
-                Column {
-                    Text("BrexSearch Android", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Color.White)
-                    Text("Setup Guide · v1.0.38", fontSize = 11.5.sp, color = Color(0xFF94A3B8))
-                }
-                TextButton(onClick = onSkip) {
-                    Text("Skip Setup", color = Color(0xFF93C5FD))
-                }
-            }
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                ) {
+                    // Top Brand Bar + Skip
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column {
+                            Text("BrexSearch Android", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Color.White)
+                            Text("Setup Guide · v1.0.39", fontSize = 11.5.sp, color = Color(0xFF94A3B8))
+                        }
+                        TextButton(onClick = onSkip) {
+                            Text("Skip Setup", color = Color(0xFF93C5FD))
+                        }
+                    }
 
             Spacer(Modifier.height(10.dp))
 
@@ -141,6 +158,7 @@ fun SetupGuideOverlay(
                             done -> Color(0x224ADE80)
                             else -> Color(0x14FFFFFF)
                         },
+                        contentColor = Color.White,
                         border = BorderStroke(
                             1.dp,
                             when {
@@ -207,6 +225,7 @@ fun SetupGuideOverlay(
                                 val selected = settings.homeTheme == theme
                                 Surface(
                                     color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else Color(0x14FFFFFF),
+                                    contentColor = Color.White,
                                     border = BorderStroke(1.2.dp, if (selected) MaterialTheme.colorScheme.primary else Color(0x24FFFFFF)),
                                     shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier
@@ -274,6 +293,7 @@ fun SetupGuideOverlay(
                             Spacer(Modifier.height(4.dp))
                             Surface(
                                 color = Color(0x16FFFFFF),
+                                contentColor = Color.White,
                                 shape = RoundedCornerShape(16.dp),
                                 border = BorderStroke(1.dp, Color(0x24FFFFFF)),
                                 modifier = Modifier.fillMaxWidth(),
@@ -480,6 +500,8 @@ fun SetupGuideOverlay(
                 }
             }
         }
+            }
+        }
     }
 }
 
@@ -492,69 +514,72 @@ fun MintedIdCelebrationOverlay(
     onVariantChange: (String) -> Unit,
     onDone: () -> Unit,
 ) {
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = Color(0xFA07090E),
-        contentColor = Color.White,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
+    CompositionLocalProvider(LocalContentColor provides Color.White) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = Color(0xFA07090E),
+            contentColor = Color.White,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Surface(
-                    color = Color(0x224ADE80),
-                    border = BorderStroke(1.dp, Color(0x664ADE80)),
-                    shape = RoundedCornerShape(999.dp),
-                ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Surface(
+                        color = Color(0x224ADE80),
+                        contentColor = Color(0xFF86EFAC),
+                        border = BorderStroke(1.dp, Color(0x664ADE80)),
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Text(
+                            "SETUP COMPLETE · PASS MINTED",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.4.sp,
+                            color = Color(0xFF86EFAC),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
                     Text(
-                        "SETUP COMPLETE · PASS MINTED",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.4.sp,
-                        color = Color(0xFF86EFAC),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        "Welcome, ${identity.firstName.ifBlank { "Explorer" }}",
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Drag to tilt your brushed-metal ID pass in 3D or tap to flip.",
+                        fontSize = 12.5.sp,
+                        color = Color(0xFF94A3B8),
                     )
                 }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    "Welcome, ${identity.firstName.ifBlank { "Explorer" }}",
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Drag to tilt your brushed-metal ID pass in 3D or tap to flip.",
-                    fontSize = 12.5.sp,
-                    color = Color(0xFF94A3B8),
-                )
-            }
 
-            BrexMemberIdCard(
-                identity = identity,
-                spaceName = activeSpace.name,
-                spaceHex = activeSpace.accentHex,
-                shieldEnabled = shieldEnabled,
-                aiEnabled = aiEnabled,
-                preview = false,
-                cardWidth = 264.dp,
-                onVariantChange = onVariantChange,
-                showControls = true,
-            )
+                BrexMemberIdCard(
+                    identity = identity,
+                    spaceName = activeSpace.name,
+                    spaceHex = activeSpace.accentHex,
+                    shieldEnabled = shieldEnabled,
+                    aiEnabled = aiEnabled,
+                    preview = false,
+                    cardWidth = 264.dp,
+                    onVariantChange = onVariantChange,
+                    showControls = true,
+                )
 
-            Button(
-                onClick = onDone,
-                shape = RoundedCornerShape(999.dp),
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-            ) {
-                Icon(Icons.Rounded.Check, null)
-                Spacer(Modifier.width(8.dp))
-                Text("Enter BrexSearch Browser", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Button(
+                    onClick = onDone,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                ) {
+                    Icon(Icons.Rounded.Check, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Enter BrexSearch Browser", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
@@ -586,6 +611,7 @@ private fun SetupChoiceTile(
 ) {
     Surface(
         color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else Color(0x14FFFFFF),
+        contentColor = Color.White,
         border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else Color(0x22FFFFFF)),
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
@@ -615,6 +641,7 @@ private fun SetupToggleRow(
 ) {
     Surface(
         color = Color(0x14FFFFFF),
+        contentColor = Color.White,
         border = BorderStroke(1.dp, Color(0x20FFFFFF)),
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth(),

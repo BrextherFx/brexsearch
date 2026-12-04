@@ -30,6 +30,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
@@ -43,10 +46,7 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.ViewColumn
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -122,6 +122,7 @@ fun OmniboxOverlay(
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
+            contentColor = MaterialTheme.colorScheme.onBackground,
         ) {
             Column(
                 modifier = Modifier
@@ -166,6 +167,7 @@ fun OmniboxOverlay(
                 if (autotypeHit != null) {
                     Surface(
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                        contentColor = MaterialTheme.colorScheme.primary,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().clickable {
                             text = autotypeHit.title
@@ -207,6 +209,7 @@ fun OmniboxOverlay(
                         }
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -267,7 +270,7 @@ fun TabsSwitcherSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (canReopenClosed) {
                         IconButton(onClick = onReopenClosed) {
-                            Icon(Icons.Rounded.Undo, contentDescription = "Reopen closed tab")
+                            Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Reopen closed tab")
                         }
                     }
                     IconButton(onClick = onSleepIdleTabs) {
@@ -298,6 +301,7 @@ fun TabsSwitcherSheet(
                     val isCurrent = tab.id == activeTabId
                     Surface(
                         color = if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         border = BorderStroke(
                             1.2.dp,
                             if (isCurrent) MaterialTheme.colorScheme.primary else Color.Transparent,
@@ -346,7 +350,7 @@ fun TabsSwitcherSheet(
                             }
                             IconButton(onClick = { onMuteTab(tab.id) }, modifier = Modifier.size(32.dp)) {
                                 Icon(
-                                    if (tab.isMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                                    if (tab.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                                     null,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -490,8 +494,12 @@ fun ShieldInspectorSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(evt.host, fontSize = 12.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Surface(color = Color(0x28EF4444), shape = RoundedCornerShape(999.dp)) {
-                                Text(evt.category, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFFCA5A5), modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                            Surface(
+                                color = Color(0x28EF4444),
+                                contentColor = MaterialTheme.colorScheme.error,
+                                shape = RoundedCornerShape(999.dp),
+                            ) {
+                                Text(evt.category, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
                             }
                         }
                     }
@@ -575,6 +583,7 @@ fun AiAssistantSheet(
                     item {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -593,6 +602,7 @@ fun AiAssistantSheet(
                                 m.isUser -> MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
                                 else -> MaterialTheme.colorScheme.surfaceVariant
                             },
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {

@@ -76,12 +76,12 @@ fun HomeScreen(
     onOpenSetupGuide: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val lightPaper = homeTheme.isLightPaper || !isDarkUi
-    val inkPrimary = if (lightPaper) Color(0xFF121622) else Color(0xFFF4F6FA)
-    val inkMuted = if (lightPaper) Color(0xFF475569) else Color(0xB8CBD5E1)
-    val cardBg = if (lightPaper) Color(0xCCFFFFFF) else Color(0xBD121622)
-    val cardBorder = if (lightPaper) Color(0x220F172A) else Color(0x28FFFFFF)
+    val cardBg = if (isDarkUi) Color(0xCE131824) else Color(0xDCFFFFFF)
+    val cardBorder = if (isDarkUi) Color(0x30FFFFFF) else Color(0x220F172A)
+    val inkPrimary = if (isDarkUi) Color(0xFFF4F6FA) else Color(0xFF121622)
+    val inkMuted = if (isDarkUi) Color(0xC2CBD5E1) else Color(0xFF475569)
     val spaceAccent = Color(OkLabColor.parseArgb(activeSpace.accentHex))
+    val lightPaper = homeTheme.isLightPaper
 
     val favorites = bookmarks.filter { it.isFavorite || it.folder.equals("Favorites", ignoreCase = true) }.take(8)
     val readLater = bookmarks.filter { it.folder.equals("Read Later", ignoreCase = true) }.take(4)
@@ -104,6 +104,7 @@ fun HomeScreen(
             ) {
                 Surface(
                     color = cardBg,
+                    contentColor = inkPrimary,
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(1.dp, cardBorder),
                     modifier = Modifier.clickable(onClick = onOpenSpacesStudio),
@@ -121,6 +122,7 @@ fun HomeScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Surface(
                         color = cardBg,
+                        contentColor = inkPrimary,
                         shape = RoundedCornerShape(999.dp),
                         border = BorderStroke(1.dp, cardBorder),
                         modifier = Modifier.clickable(onClick = onOpenShieldInspector),
@@ -147,6 +149,7 @@ fun HomeScreen(
 
                     Surface(
                         color = cardBg,
+                        contentColor = inkPrimary,
                         shape = RoundedCornerShape(999.dp),
                         border = BorderStroke(1.dp, cardBorder),
                         modifier = Modifier.clickable(onClick = onOpenIdCard),
@@ -173,7 +176,8 @@ fun HomeScreen(
 
             // Clean Minimal Brand Emblem (B mark)
             Surface(
-                color = if (lightPaper) Color(0xFF111111) else Color(0xE6FFFFFF),
+                color = if (lightPaper) Color(0xFF111111) else Color(0xF0FFFFFF),
+                contentColor = if (lightPaper) Color.White else Color(0xFF111111),
                 shape = RoundedCornerShape(20.dp),
                 shadowElevation = 6.dp,
                 modifier = Modifier.size(56.dp),
@@ -193,6 +197,7 @@ fun HomeScreen(
             // Frosted Glass Omnibox Composer Pill
             Surface(
                 color = cardBg,
+                contentColor = inkPrimary,
                 shape = RoundedCornerShape(22.dp),
                 border = BorderStroke(1.2.dp, cardBorder),
                 shadowElevation = 8.dp,
@@ -214,6 +219,7 @@ fun HomeScreen(
                     )
                     Surface(
                         color = spaceAccent.copy(alpha = 0.16f),
+                        contentColor = spaceAccent,
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.clickable(onClick = onOpenAi),
                     ) {
@@ -243,6 +249,7 @@ fun HomeScreen(
                                 val host = UrlClassifier.extractHost(bm.url).ifBlank { bm.title }
                                 Surface(
                                     color = cardBg,
+                                    contentColor = inkPrimary,
                                     shape = RoundedCornerShape(16.dp),
                                     border = BorderStroke(1.dp, cardBorder),
                                     modifier = Modifier
@@ -292,6 +299,7 @@ fun HomeScreen(
             // Quick Management & Software Tools Strip
             Surface(
                 color = cardBg,
+                contentColor = inkPrimary,
                 shape = RoundedCornerShape(18.dp),
                 border = BorderStroke(1.dp, cardBorder),
                 modifier = Modifier.fillMaxWidth(),
@@ -331,6 +339,7 @@ fun HomeScreen(
                 Spacer(Modifier.height(14.dp))
                 Surface(
                     color = cardBg,
+                    contentColor = inkPrimary,
                     shape = RoundedCornerShape(18.dp),
                     border = BorderStroke(1.dp, cardBorder),
                     modifier = Modifier.fillMaxWidth(),
@@ -371,7 +380,8 @@ private fun HomeActionChip(
     onClick: () -> Unit,
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+        contentColor = ink,
         border = BorderStroke(0.9.dp, border),
         shape = RoundedCornerShape(999.dp),
         modifier = Modifier.clickable(onClick = onClick),

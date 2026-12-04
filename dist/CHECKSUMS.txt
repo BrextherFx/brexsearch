@@ -1,4 +1,4 @@
-c29bae3bf5b96a492efd4cae0a9fa3fd475211ab067b56d3c5985c69fe2e67c6  BrexSearchSetup-1.0.38-win-x64.exe
-46bad0b3076abed011bf2411896481b0519e0266924f5f379035d0e450876318  BrexSearch-1.0.38-win-x64-portable.zip
-102be439cc64cd15cee2b88fbd9e38f9e341b54894aef34e4abb422daea3f997  BrexSearch-Android-1.0.38.apk
-b2e8bcff38f9b2ce5ad94d9526aa27d2af635832c326a294e92065f236d68251  BrexSearch-Android-1.0.38-debug.apk
+a8a89a7a40992abe917aa6bf322624a8665765df3f8afbba7f45df76fe1114ff  BrexSearchSetup-1.0.39-win-x64.exe
+05f5a99d3d7964fed009af80fa4264c2ed24dc89aa51558a16004d0a43033de0  BrexSearch-1.0.39-win-x64-portable.zip
+594abff2021eb01792cbb3968aea3ed0da280f96056063673361026b38f5d965  BrexSearch-Android-1.0.39.apk
+e56714da8183a6a5fe11842a1329cee6fcb9cec0925a151d587460ece93bcfe1  BrexSearch-Android-1.0.39-debug.apk

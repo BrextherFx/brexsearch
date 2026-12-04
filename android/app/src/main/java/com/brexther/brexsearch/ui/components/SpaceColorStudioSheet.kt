@@ -112,6 +112,7 @@ fun SpaceColorStudioSheet(
                     val selected = sp.id == activeSpace.id
                     Surface(
                         color = if (selected) Color(OkLabColor.parseArgb(sp.accentHex)).copy(alpha = 0.24f) else MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         border = BorderStroke(
                             1.2.dp,
                             if (selected) Color(OkLabColor.parseArgb(sp.accentHex)) else Color.Transparent,
