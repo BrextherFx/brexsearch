@@ -85,7 +85,7 @@ export function WelcomeModal() {
           <div className="setup-brand">
             <img src="brex://app/icon.png" alt="" style={{ width: 22, height: 22, borderRadius: 6 }} />
             <div>
-              <div style={{ fontWeight: 700, fontSize: 13.5, lineHeight: 1.1 }}>BrexSearch 2.0</div>
+              <div style={{ fontWeight: 700, fontSize: 13.5, lineHeight: 1.1 }}>BrexSearch</div>
               <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>Chromium Setup</div>
             </div>
           </div>
@@ -124,7 +124,7 @@ export function WelcomeModal() {
                 <div className="setup-kicker">
                   <Sparkles size={12} /> Welcome to your calmer browser
                 </div>
-                <h2>Meet BrexSearch 2.0</h2>
+                <h2>Meet BrexSearch</h2>
                 <p>
                   Native Chromium speed inside a translucent Rust glass shell. Pick the vibe for your workspace.
                 </p>
@@ -363,7 +363,7 @@ export function WelcomeModal() {
                   <div>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>Windows Default Browser</div>
                     <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                      Open links &amp; searches directly inside BrexSearch 2.0
+                      Open links &amp; searches directly inside BrexSearch
                     </div>
                   </div>
                   <button

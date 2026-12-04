@@ -82,7 +82,7 @@ fn main() {
     let app_manifest = manifest_dir.join("app.manifest");
 
     // 1. Compile Search.ico + VERSIONINFO into BrexSearch.dll (cdylib only, avoids test runner conflicts)
-    let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "2.0.0".to_string());
+    let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "1.0.37".to_string());
     let parts: Vec<u16> = version
         .split('.')
         .filter_map(|s| s.parse().ok())

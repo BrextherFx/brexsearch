@@ -289,7 +289,7 @@ export function BrexMemberIdCard({
 
               <div className="idc-v-top">
                 <span>IDENTITY CARD</span>
-                <span>{preview ? 'DRAFT · V2.0' : 'V2.0.0'}</span>
+                <span>{preview ? 'DRAFT · V1.0.37' : 'V1.0.37'}</span>
               </div>
 
               {/* Biomorphic Metaball Bridge + Circular Avatar Portrait */}
@@ -409,7 +409,7 @@ export function BrexMemberIdCard({
                     <span key={i} style={{ width: w * 1.6 }} />
                   ))}
                 </div>
-                <span className="idc-v-sub">BREXSEARCH 2.0 · VERIFIED</span>
+                <span className="idc-v-sub">BREXSEARCH v1.0.37 · VERIFIED</span>
               </div>
 
               <div className="idc-glare-wrap" aria-hidden="true">
