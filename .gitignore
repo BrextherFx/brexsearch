@@ -26,3 +26,11 @@ desktop.ini
 *.db
 *.db-wal
 *.db-shm
+
+# Android local build & SDK config
+/android/.gradle/
+/android/**/build/
+/android/local.properties
+/android/**/*.apk
+/android/**/*.aab
+

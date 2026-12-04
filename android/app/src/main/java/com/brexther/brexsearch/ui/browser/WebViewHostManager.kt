@@ -1,0 +1,312 @@
+package com.brexther.brexsearch.ui.browser
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.MutableContextWrapper
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
+import com.brexther.brexsearch.core.BlockVerdict
+import com.brexther.brexsearch.core.ClickTrackerStripper
+import com.brexther.brexsearch.core.ShieldEngine
+import com.brexther.brexsearch.core.UrlClassifier
+import com.brexther.brexsearch.model.AppSettings
+import com.brexther.brexsearch.model.ShieldLevel
+import com.brexther.brexsearch.model.SitePermissionRule
+import com.brexther.brexsearch.model.UserscriptRule
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+
+data class WebHostCallbacks(
+    val getSettings: () -> AppSettings,
+    val getSiteRules: () -> List<SitePermissionRule>,
+    val getUserscripts: () -> List<UserscriptRule>,
+    val isDesktopMode: (tabId: String) -> Boolean,
+    val isPrivateTab: (tabId: String) -> Boolean,
+    val onPageStarted: (paneKey: String, tabId: String, url: String) -> Unit,
+    val onProgressChanged: (tabId: String, progress: Int) -> Unit,
+    val onPageFinished: (paneKey: String, tabId: String, url: String, title: String, canBack: Boolean, canForward: Boolean) -> Unit,
+    val onRequestBlocked: (tabId: String, url: String, verdict: BlockVerdict) -> Unit,
+    val onDownload: (url: String, ua: String, disposition: String, mime: String, length: Long) -> Unit,
+)
+
+class WebViewHostManager(
+    appContext: Context,
+    private val callbacks: WebHostCallbacks,
+) {
+    private val appCtx = appContext.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val pool = mutableMapOf<String, WebView>()
+    private val currentDocHosts = mutableMapOf<String, String>()
+    private val lastLoadedUrls = mutableMapOf<String, String>()
+    private val desktopAgents = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun obtainWebView(
+        hostContext: Context,
+        paneKey: String,
+        tabId: String,
+        targetUrl: String,
+        isSecondaryPane: Boolean = false,
+    ): WebView {
+        val existing = pool[paneKey]
+        if (existing != null) {
+            (existing.context as? MutableContextWrapper)?.baseContext = hostContext
+            applyDynamicSettings(existing, tabId, currentDocHosts[paneKey].orEmpty())
+            if (targetUrl.isNotBlank() && lastLoadedUrls[paneKey] != targetUrl && !targetUrl.startsWith("brex://")) {
+                lastLoadedUrls[paneKey] = targetUrl
+                existing.loadUrl(targetUrl)
+            }
+            return existing
+        }
+
+        val wrapper = MutableContextWrapper(hostContext)
+        val wv = WebView(wrapper).apply {
+            setBackgroundColor(0xFF0B0E14.toInt())
+            isFocusable = true
+            isFocusableInTouchMode = true
+
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                builtInZoomControls = true
+                displayZoomControls = false
+                setSupportZoom(true)
+                mediaPlaybackRequiresUserGesture = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            }
+
+            setDownloadListener { url, ua, disposition, mime, contentLength ->
+                callbacks.onDownload(url, ua, disposition, mime, contentLength)
+            }
+
+            webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                    if (!isSecondaryPane) {
+                        callbacks.onProgressChanged(tabId, newProgress)
+                    }
+                }
+            }
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                    val reqUrl = request?.url?.toString() ?: return null
+                    val docHost = currentDocHosts[paneKey]
+                    val s = callbacks.getSettings()
+                    val siteRule = callbacks.getSiteRules().find { it.host.equals(docHost, ignoreCase = true) }
+                    val effectiveLevel = if (siteRule != null && !siteRule.shieldEnabled) ShieldLevel.OFF else s.shieldLevel
+
+                    val verdict = ShieldEngine.evaluateRequest(
+                        requestUrl = reqUrl,
+                        documentHost = docHost,
+                        level = effectiveLevel,
+                        whitelistedHosts = s.whitelistedHosts,
+                        customBlockedDomains = s.customBlockedDomains,
+                    )
+                    if (verdict != null) {
+                        mainHandler.post {
+                            callbacks.onRequestBlocked(tabId, reqUrl, verdict)
+                        }
+                        return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                    }
+                    return null
+                }
+
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val raw = request?.url?.toString() ?: return false
+                    if (!raw.startsWith("http://") && !raw.startsWith("https://")) {
+                        return false
+                    }
+                    val s = callbacks.getSettings()
+                    var next = UrlClassifier.applyHttpsFirst(raw, s.httpsFirst)
+                    if (s.stripClickTrackers) {
+                        next = ClickTrackerStripper.strip(next)
+                    }
+                    if (next != raw && view != null) {
+                        view.loadUrl(next)
+                        return true
+                    }
+                    return false
+                }
+
+                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                    val safeUrl = url ?: return
+                    val host = UrlClassifier.extractHost(safeUrl)
+                    currentDocHosts[paneKey] = host
+                    lastLoadedUrls[paneKey] = safeUrl
+                    view?.let { applyDynamicSettings(it, tabId, host) }
+                    if (!isSecondaryPane) {
+                        callbacks.onPageStarted(paneKey, tabId, safeUrl)
+                    }
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    val safeUrl = url ?: return
+                    val host = UrlClassifier.extractHost(safeUrl)
+                    currentDocHosts[paneKey] = host
+                    lastLoadedUrls[paneKey] = safeUrl
+                    val w = view ?: return
+                    injectShieldAndUserscripts(w, host)
+                    if (!isSecondaryPane) {
+                        callbacks.onPageFinished(
+                            paneKey,
+                            tabId,
+                            safeUrl,
+                            w.title.orEmpty(),
+                            w.canGoBack(),
+                            w.canGoForward(),
+                        )
+                    }
+                }
+            }
+        }
+
+        pool[paneKey] = wv
+        val host = UrlClassifier.extractHost(targetUrl)
+        currentDocHosts[paneKey] = host
+        applyDynamicSettings(wv, tabId, host)
+        if (targetUrl.isNotBlank() && !targetUrl.startsWith("brex://")) {
+            lastLoadedUrls[paneKey] = targetUrl
+            wv.loadUrl(targetUrl)
+        }
+        return wv
+    }
+
+    fun applyDynamicSettings(wv: WebView, tabId: String, host: String) {
+        val s = callbacks.getSettings()
+        val rule = callbacks.getSiteRules().find { it.host.equals(host, ignoreCase = true) }
+        val desktop = callbacks.isDesktopMode(tabId) || (rule?.desktopMode == true)
+        val wantJs = rule?.jsEnabled ?: true
+        val wantCookies = !callbacks.isPrivateTab(tabId) && (rule?.cookiesEnabled ?: true)
+        val wantPopupsBlocked = rule?.popupsBlocked ?: s.blockPopups
+        val wantDark = rule?.forceDark ?: s.darkenLightPages
+
+        wv.settings.javaScriptEnabled = wantJs
+        wv.settings.javaScriptCanOpenWindowsAutomatically = !wantPopupsBlocked
+        wv.settings.userAgentString = if (desktop) desktopAgents else null
+        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, wantCookies)
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            runCatching {
+                WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, wantDark)
+            }
+        }
+    }
+
+    private fun injectShieldAndUserscripts(wv: WebView, host: String) {
+        val s = callbacks.getSettings()
+        val rule = callbacks.getSiteRules().find { it.host.equals(host, ignoreCase = true) }
+        val shieldActive = s.shieldLevel != ShieldLevel.OFF &&
+            (rule == null || rule.shieldEnabled) &&
+            s.whitelistedHosts.none { host.equals(it, ignoreCase = true) || host.endsWith(".${it.lowercase()}") }
+
+        val cssParts = mutableListOf<String>()
+        if (shieldActive) {
+            cssParts += ShieldEngine.buildCosmeticHideCss(host, s.shieldLevel == ShieldLevel.STRICT)
+        }
+        if (s.darkenLightPages || rule?.forceDark == true) {
+            cssParts += ShieldEngine.buildDuskDarkCss()
+        }
+
+        val matchingScripts = callbacks.getUserscripts().filter { sc ->
+            sc.enabled && (sc.matchPattern == "*" || host.contains(sc.matchPattern, ignoreCase = true))
+        }
+        matchingScripts.forEach { if (it.cssCode.isNotBlank()) cssParts += it.cssCode }
+
+        if (cssParts.isNotEmpty()) {
+            val escapedCss = JSONObject.quote(cssParts.joinToString("\n"))
+            wv.evaluateJavascript(
+                "(function(){var st=document.getElementById('__brex_shield_css');if(!st){st=document.createElement('style');st.id='__brex_shield_css';(document.head||document.documentElement).appendChild(st);}st.textContent=$escapedCss;})();",
+                null,
+            )
+        }
+
+        if (shieldActive && ShieldEngine.isYouTubeHost(host)) {
+            wv.evaluateJavascript(ShieldEngine.buildYouTubeAdGuardJs(), null)
+        }
+
+        matchingScripts.forEach { sc ->
+            if (sc.jsCode.isNotBlank()) {
+                wv.evaluateJavascript(sc.jsCode, null)
+            }
+        }
+    }
+
+    fun getWebView(paneKey: String): WebView? = pool[paneKey]
+
+    fun reload(paneKey: String) {
+        pool[paneKey]?.reload()
+    }
+
+    fun goBack(paneKey: String): Boolean {
+        val wv = pool[paneKey] ?: return false
+        return if (wv.canGoBack()) { wv.goBack(); true } else false
+    }
+
+    fun goForward(paneKey: String): Boolean {
+        val wv = pool[paneKey] ?: return false
+        return if (wv.canGoForward()) { wv.goForward(); true } else false
+    }
+
+    fun findInPage(paneKey: String, query: String) {
+        val wv = pool[paneKey] ?: return
+        if (query.isBlank()) {
+            wv.clearMatches()
+        } else {
+            wv.findAllAsync(query)
+        }
+    }
+
+    fun findNext(paneKey: String, forward: Boolean) {
+        pool[paneKey]?.findNext(forward)
+    }
+
+    fun extractPageContent(paneKey: String, onResult: (title: String, url: String, body: String) -> Unit) {
+        val wv = pool[paneKey]
+        if (wv == null) {
+            onResult("", "", "")
+            return
+        }
+        wv.evaluateJavascript(ShieldEngine.buildReaderExtractionJs()) { rawJson ->
+            runCatching {
+                val decoded = if (rawJson != null && rawJson.startsWith("\"")) {
+                    JSONObject("{\"v\":$rawJson}").getString("v")
+                } else {
+                    rawJson.orEmpty()
+                }
+                val obj = JSONObject(decoded)
+                onResult(obj.optString("title"), obj.optString("url"), obj.optString("body"))
+            }.getOrElse {
+                onResult(wv.title.orEmpty(), wv.url.orEmpty(), "")
+            }
+        }
+    }
+
+    fun detachActivityContexts() {
+        pool.values.forEach { wv ->
+            (wv.context as? MutableContextWrapper)?.baseContext = appCtx
+        }
+    }
+
+    fun destroyAll() {
+        pool.values.forEach {
+            it.stopLoading()
+            it.destroy()
+        }
+        pool.clear()
+        currentDocHosts.clear()
+        lastLoadedUrls.clear()
+    }
+}

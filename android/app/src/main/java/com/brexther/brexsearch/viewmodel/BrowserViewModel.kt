@@ -1,0 +1,1103 @@
+package com.brexther.brexsearch.viewmodel
+
+import android.app.Application
+import android.app.DownloadManager
+import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import android.webkit.CookieManager
+import android.webkit.WebStorage
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.brexther.brexsearch.BrexSearchApp
+import com.brexther.brexsearch.core.AiAssistantEngine
+import com.brexther.brexsearch.core.AutotypeEngine
+import com.brexther.brexsearch.core.BlockVerdict
+import com.brexther.brexsearch.core.ClickTrackerStripper
+import com.brexther.brexsearch.core.UrlClassifier
+import com.brexther.brexsearch.model.AiMessage
+import com.brexther.brexsearch.model.AiProviderKind
+import com.brexther.brexsearch.model.AppSettings
+import com.brexther.brexsearch.model.BlockedEvent
+import com.brexther.brexsearch.model.BookmarkItem
+import com.brexther.brexsearch.model.BrowserSpace
+import com.brexther.brexsearch.model.BrowserTab
+import com.brexther.brexsearch.model.ClosedTabSnapshot
+import com.brexther.brexsearch.model.DownloadEntry
+import com.brexther.brexsearch.model.HistoryEntry
+import com.brexther.brexsearch.model.HomeTheme
+import com.brexther.brexsearch.model.ManagementSection
+import com.brexther.brexsearch.model.MemberIdentity
+import com.brexther.brexsearch.model.NavigationLayout
+import com.brexther.brexsearch.model.PasswordCredential
+import com.brexther.brexsearch.model.PersistedWorkspace
+import com.brexther.brexsearch.model.SearchEngine
+import com.brexther.brexsearch.model.ShieldLevel
+import com.brexther.brexsearch.model.SitePermissionRule
+import com.brexther.brexsearch.model.ThemeLook
+import com.brexther.brexsearch.model.UserscriptRule
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
+
+data class ReaderDocument(
+    val title: String,
+    val url: String,
+    val body: String,
+)
+
+data class BrowserUiState(
+    val workspace: PersistedWorkspace,
+    val blockedEvents: List<BlockedEvent> = emptyList(),
+    val passwords: List<PasswordCredential> = emptyList(),
+    val passwordsUnlocked: Boolean = false,
+    val closedTabs: List<ClosedTabSnapshot> = emptyList(),
+    val showSetupWizard: Boolean = false,
+    val setupInitialStep: Int = 0,
+    val showMintedIdCelebration: Boolean = false,
+    val showIdCardModal: Boolean = false,
+    val showSpaceColorStudio: Boolean = false,
+    val showTabsSheet: Boolean = false,
+    val showShieldInspector: Boolean = false,
+    val showManagementHub: Boolean = false,
+    val managementSection: ManagementSection = ManagementSection.SHIELD,
+    val showAiSheet: Boolean = false,
+    val showOmnibox: Boolean = false,
+    val omniboxTargetSplitPane: Boolean = false,
+    val omniboxInitialText: String = "",
+    val remoteSuggestions: List<String> = emptyList(),
+    val aiMessages: List<AiMessage> = emptyList(),
+    val aiBusy: Boolean = false,
+    val lastExtractedBody: String = "",
+    val readerDocument: ReaderDocument? = null,
+    val findInPageVisible: Boolean = false,
+    val findQuery: String = "",
+    val cacheBytes: Long = 0L,
+    val keySaveStatus: Map<AiProviderKind, Boolean> = emptyMap(),
+    val keyTestOutput: String = "",
+    val toastMessage: String? = null,
+) {
+    val activeSpace: BrowserSpace
+        get() = workspace.spaces.find { it.id == workspace.activeSpaceId } ?: workspace.spaces.first()
+
+    val activeTab: BrowserTab
+        get() = workspace.tabs.find { it.id == workspace.activeTabId }
+            ?: workspace.tabs.firstOrNull { it.spaceId == workspace.activeSpaceId }
+            ?: workspace.tabs.first()
+
+    val spaceTabs: List<BrowserTab>
+        get() = workspace.tabs.filter { it.spaceId == activeSpace.id }
+}
+
+class BrowserViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as BrexSearchApp
+    private val repository = app.repository
+    private val vault = app.vault
+
+    private val _uiState = MutableStateFlow(createInitialState())
+    val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
+
+    private var suggestJob: Job? = null
+
+    private fun createInitialState(): BrowserUiState {
+        val loaded = repository.loadWorkspace()
+        val keyStatus = AiProviderKind.entries.associateWith { vault.hasAiKey(it) }
+        return BrowserUiState(
+            workspace = loaded,
+            passwords = vault.loadPasswords(),
+            passwordsUnlocked = !loaded.settings.requireBiometricForPasswords,
+            showSetupWizard = !loaded.settings.welcomed,
+            keySaveStatus = keyStatus,
+            cacheBytes = measureAppCacheBytes(),
+        )
+    }
+
+    private fun updateWorkspace(transform: (PersistedWorkspace) -> PersistedWorkspace) {
+        _uiState.update { state ->
+            val updated = transform(state.workspace)
+            repository.saveWorkspace(updated)
+            state.copy(workspace = updated)
+        }
+    }
+
+    fun showToast(msg: String) {
+        _uiState.update { it.copy(toastMessage = msg) }
+    }
+
+    fun clearToast() {
+        _uiState.update { it.copy(toastMessage = null) }
+    }
+
+    // ---- Setup Wizard & Minted ID Card Flow ----
+
+    fun openSetupWizard(step: Int = 0) {
+        _uiState.update {
+            it.copy(
+                showSetupWizard = true,
+                setupInitialStep = step.coerceIn(0, 3),
+                showManagementHub = false,
+            )
+        }
+    }
+
+    fun skipSetupWizard() {
+        val currentId = _uiState.value.workspace.settings.identity
+        val generatedNum = currentId.memberIdNumber.ifBlank { randomMemberNumber() }
+        updateWorkspace { ws ->
+            ws.copy(
+                settings = ws.settings.copy(
+                    welcomed = true,
+                    identity = currentId.copy(
+                        firstName = currentId.firstName.ifBlank { "Explorer" },
+                        age = currentId.age.ifBlank { "22" },
+                        role = currentId.role.ifBlank { "Creator" },
+                        memberIdNumber = generatedNum,
+                        mintedAt = System.currentTimeMillis(),
+                    ),
+                )
+            )
+        }
+        _uiState.update { it.copy(showSetupWizard = false) }
+    }
+
+    fun mintIdentityAndFinishSetup(firstName: String, age: String, role: String) {
+        val cleanName = firstName.trim()
+        val cleanAge = age.trim()
+        val cleanRole = role.trim()
+        if (cleanName.isEmpty() || cleanAge.isEmpty() || cleanRole.isEmpty()) {
+            showToast("Enter your First Name, Age, and Role to mint your ID Card")
+            return
+        }
+        val currentId = _uiState.value.workspace.settings.identity
+        val number = currentId.memberIdNumber.ifBlank { randomMemberNumber() }
+        updateWorkspace { ws ->
+            ws.copy(
+                settings = ws.settings.copy(
+                    welcomed = true,
+                    identity = currentId.copy(
+                        firstName = cleanName,
+                        age = cleanAge,
+                        role = cleanRole,
+                        memberIdNumber = number,
+                        mintedAt = System.currentTimeMillis(),
+                    ),
+                )
+            )
+        }
+        _uiState.update {
+            it.copy(
+                showSetupWizard = false,
+                showMintedIdCelebration = true,
+            )
+        }
+    }
+
+    fun dismissMintedIdCelebration() {
+        _uiState.update { it.copy(showMintedIdCelebration = false) }
+    }
+
+    fun setShowIdCardModal(show: Boolean) {
+        _uiState.update { it.copy(showIdCardModal = show) }
+    }
+
+    fun toggleIdCardVariant(variant: String) {
+        updateWorkspace { ws ->
+            ws.copy(
+                settings = ws.settings.copy(
+                    identity = ws.settings.identity.copy(cardVariant = variant)
+                )
+            )
+        }
+    }
+
+    private fun randomMemberNumber(): String = (20037 + (Math.random() * 79000).toInt()).toString().padStart(6, '0')
+
+    // ---- Appearance, Settings & Space Studio ----
+
+    fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        updateWorkspace { ws -> ws.copy(settings = transform(ws.settings)) }
+    }
+
+    fun setHomeTheme(theme: HomeTheme) {
+        val suggestedLook = if (theme.isLightPaper) ThemeLook.LIGHT else ThemeLook.DARK
+        updateSettings { it.copy(homeTheme = theme, look = suggestedLook) }
+    }
+
+    fun setLook(look: ThemeLook) = updateSettings { it.copy(look = look) }
+
+    fun setNavLayout(layout: NavigationLayout) = updateSettings { it.copy(navLayout = layout) }
+
+    fun setSearchEngine(engine: SearchEngine) = updateSettings { it.copy(defaultSearchEngine = engine) }
+
+    fun setShowSpaceColorStudio(show: Boolean) {
+        _uiState.update { it.copy(showSpaceColorStudio = show) }
+    }
+
+    fun updateActiveSpaceAppearance(accentHex: String? = null, strength: Int? = null, name: String? = null, emoji: String? = null) {
+        val activeId = _uiState.value.workspace.activeSpaceId
+        updateWorkspace { ws ->
+            ws.copy(
+                spaces = ws.spaces.map { sp ->
+                    if (sp.id != activeId) sp
+                    else sp.copy(
+                        accentHex = accentHex ?: sp.accentHex,
+                        strength = strength?.coerceIn(0, 11) ?: sp.strength,
+                        name = name?.takeIf { it.isNotBlank() } ?: sp.name,
+                        emoji = emoji?.takeIf { it.isNotBlank() } ?: sp.emoji,
+                    )
+                }
+            )
+        }
+    }
+
+    fun createSpace(name: String, emoji: String, accentHex: String, isPrivate: Boolean = false) {
+        val newSpace = BrowserSpace(
+            id = "space-${UUID.randomUUID().toString().take(8)}",
+            name = name.trim().ifBlank { "Workspace" },
+            emoji = emoji.ifBlank { if (isPrivate) "🕶️" else "✨" },
+            accentHex = accentHex,
+            strength = 6,
+            isPrivate = isPrivate,
+        )
+        val newTab = BrowserTab(
+            id = "tab-${UUID.randomUUID().toString().take(8)}",
+            spaceId = newSpace.id,
+            title = if (isPrivate) "Private Home" else "Home",
+            url = "brex://home",
+            isPrivate = isPrivate,
+        )
+        updateWorkspace { ws ->
+            ws.copy(
+                spaces = ws.spaces + newSpace,
+                tabs = ws.tabs + newTab,
+                activeSpaceId = newSpace.id,
+                activeTabId = newTab.id,
+            )
+        }
+        showToast("Created space ${newSpace.name}")
+    }
+
+    fun switchSpace(spaceId: String) {
+        val ws = _uiState.value.workspace
+        val targetSpace = ws.spaces.find { it.id == spaceId } ?: return
+        val existingTab = ws.tabs.firstOrNull { it.spaceId == spaceId }
+        if (existingTab != null) {
+            updateWorkspace { it.copy(activeSpaceId = spaceId, activeTabId = existingTab.id) }
+        } else {
+            val fresh = BrowserTab(
+                id = "tab-${UUID.randomUUID().toString().take(8)}",
+                spaceId = spaceId,
+                title = "Home",
+                url = "brex://home",
+                isPrivate = targetSpace.isPrivate,
+            )
+            updateWorkspace {
+                it.copy(
+                    tabs = it.tabs + fresh,
+                    activeSpaceId = spaceId,
+                    activeTabId = fresh.id,
+                )
+            }
+        }
+    }
+
+    fun deleteSpace(spaceId: String) {
+        val ws = _uiState.value.workspace
+        if (ws.spaces.size <= 1) {
+            showToast("At least one Space is required")
+            return
+        }
+        val remainingSpaces = ws.spaces.filterNot { it.id == spaceId }
+        val nextSpace = remainingSpaces.first()
+        var remainingTabs = ws.tabs.filterNot { it.spaceId == spaceId }
+        if (remainingTabs.none { it.spaceId == nextSpace.id }) {
+            remainingTabs = remainingTabs + BrowserTab(
+                id = "tab-${UUID.randomUUID().toString().take(8)}",
+                spaceId = nextSpace.id,
+                title = "Home",
+                url = "brex://home",
+                isPrivate = nextSpace.isPrivate,
+            )
+        }
+        val nextTab = remainingTabs.first { it.spaceId == nextSpace.id }
+        updateWorkspace {
+            it.copy(
+                spaces = remainingSpaces,
+                tabs = remainingTabs,
+                activeSpaceId = nextSpace.id,
+                activeTabId = nextTab.id,
+            )
+        }
+    }
+
+    fun loadDemoWorkspace() {
+        val spaceId = _uiState.value.activeSpace.id
+        val demo = repository.demoWorkspaceBookmarks(spaceId)
+        updateWorkspace { ws ->
+            val existingUrls = ws.bookmarks.map { it.url }.toSet()
+            val merged = ws.bookmarks + demo.filter { it.url !in existingUrls }
+            ws.copy(bookmarks = merged)
+        }
+        showToast("Demo Workspace loaded with Favorites, Read Later & Road Trip!")
+    }
+
+    // ---- Omnibox, Navigation & Slash Commands ----
+
+    fun openOmnibox(initialText: String = "", forSplitPane: Boolean = false) {
+        _uiState.update {
+            it.copy(
+                showOmnibox = true,
+                omniboxInitialText = initialText,
+                omniboxTargetSplitPane = forSplitPane,
+                remoteSuggestions = emptyList(),
+            )
+        }
+    }
+
+    fun closeOmnibox() {
+        _uiState.update { it.copy(showOmnibox = false, remoteSuggestions = emptyList()) }
+    }
+
+    fun fetchAutocomplete(query: String) {
+        suggestJob?.cancel()
+        val s = _uiState.value.workspace.settings
+        if (!s.autotypeEnabled || query.trim().length < 2 || query.trim().startsWith("/")) {
+            _uiState.update { it.copy(remoteSuggestions = emptyList()) }
+            return
+        }
+        suggestJob = viewModelScope.launch {
+            delay(180)
+            val list = AutotypeEngine.fetchRemoteSuggestions(query, s.defaultSearchEngine)
+            _uiState.update { it.copy(remoteSuggestions = list) }
+        }
+    }
+
+    fun submitInput(rawInput: String, targetSplitPane: Boolean = false) {
+        val trimmed = rawInput.trim()
+        closeOmnibox()
+        if (trimmed.isEmpty()) return
+
+        if (trimmed.startsWith("/")) {
+            handleSlashCommand(trimmed.lowercase())
+            return
+        }
+
+        val settings = _uiState.value.workspace.settings
+        val resolved = UrlClassifier.resolveNavigationTarget(
+            rawInput = trimmed,
+            engine = settings.defaultSearchEngine,
+            customTemplate = settings.customSearchTemplate,
+            httpsFirst = settings.httpsFirst,
+            stripTrackers = settings.stripClickTrackers,
+        )
+        navigateActiveTab(resolved, targetSplitPane)
+    }
+
+    private fun handleSlashCommand(cmd: String) {
+        when {
+            cmd.startsWith("/shield") -> _uiState.update { it.copy(showShieldInspector = true) }
+            cmd.startsWith("/manage") -> openManagement(ManagementSection.SHIELD)
+            cmd.startsWith("/settings") -> openManagement(ManagementSection.SETTINGS_AI)
+            cmd.startsWith("/id") -> setShowIdCardModal(true)
+            cmd.startsWith("/setup") -> openSetupWizard(0)
+            cmd.startsWith("/ai") -> openAiSheet()
+            cmd.startsWith("/spaces") -> setShowSpaceColorStudio(true)
+            cmd.startsWith("/tabs") -> setShowTabsSheet(true)
+            cmd.startsWith("/split") -> toggleSplitView()
+            cmd.startsWith("/bookmarks") -> openManagement(ManagementSection.BOOKMARKS)
+            cmd.startsWith("/history") -> openManagement(ManagementSection.HISTORY)
+            cmd.startsWith("/downloads") -> openManagement(ManagementSection.DOWNLOADS)
+            cmd.startsWith("/passwords") -> openManagement(ManagementSection.PASSWORDS)
+            cmd.startsWith("/scripts") -> openManagement(ManagementSection.EXTENSIONS)
+            cmd.startsWith("/demo") -> loadDemoWorkspace()
+            cmd.startsWith("/private") -> {
+                val priv = _uiState.value.workspace.spaces.firstOrNull { it.isPrivate }
+                if (priv != null) {
+                    switchSpace(priv.id)
+                    newTab("brex://home")
+                } else {
+                    createSpace("Incognito", "🕶️", "#C1575C", isPrivate = true)
+                }
+            }
+            cmd.startsWith("/new-tab") -> newTab("brex://home")
+            else -> showToast("Unknown command: $cmd")
+        }
+    }
+
+    fun navigateActiveTab(url: String, inSplitPane: Boolean = false) {
+        val cleanUrl = if (_uiState.value.workspace.settings.stripClickTrackers) {
+            ClickTrackerStripper.strip(url)
+        } else url
+        val activeTabId = _uiState.value.activeTab.id
+        updateWorkspace { ws ->
+            ws.copy(
+                tabs = ws.tabs.map { t ->
+                    if (t.id != activeTabId) t
+                    else if (inSplitPane) {
+                        t.copy(splitSecondaryUrl = cleanUrl, isSleeping = false, lastActiveAt = System.currentTimeMillis())
+                    } else {
+                        t.copy(
+                            url = cleanUrl,
+                            title = UrlClassifier.extractHost(cleanUrl).ifBlank { "Loading…" },
+                            isSleeping = false,
+                            blockedCount = 0,
+                            isLoading = !cleanUrl.startsWith("brex://"),
+                            progress = if (cleanUrl.startsWith("brex://")) 100 else 15,
+                            lastActiveAt = System.currentTimeMillis(),
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun goHome() {
+        val activeTabId = _uiState.value.activeTab.id
+        updateWorkspace { ws ->
+            ws.copy(
+                tabs = ws.tabs.map { t ->
+                    if (t.id != activeTabId) t
+                    else t.copy(url = "brex://home", title = "Home", isLoading = false, progress = 0, blockedCount = 0)
+                }
+            )
+        }
+    }
+
+    // ---- Tab Management, Sleep, Pin, Split View ----
+
+    fun setShowTabsSheet(show: Boolean) {
+        _uiState.update { it.copy(showTabsSheet = show) }
+    }
+
+    fun newTab(url: String = "brex://home") {
+        val space = _uiState.value.activeSpace
+        val tab = BrowserTab(
+            id = "tab-${UUID.randomUUID().toString().take(8)}",
+            spaceId = space.id,
+            title = if (url == "brex://home") "Home" else UrlClassifier.extractHost(url).ifBlank { "New Tab" },
+            url = url,
+            isPrivate = space.isPrivate,
+        )
+        updateWorkspace { ws ->
+            ws.copy(tabs = ws.tabs + tab, activeTabId = tab.id)
+        }
+    }
+
+    fun selectTab(tabId: String) {
+        val target = _uiState.value.workspace.tabs.find { it.id == tabId } ?: return
+        updateWorkspace { ws ->
+            ws.copy(
+                activeSpaceId = target.spaceId,
+                activeTabId = tabId,
+                tabs = ws.tabs.map {
+                    if (it.id == tabId) it.copy(isSleeping = false, lastActiveAt = System.currentTimeMillis())
+                    else it
+                },
+            )
+        }
+        _uiState.update { it.copy(showTabsSheet = false) }
+    }
+
+    fun closeTab(tabId: String) {
+        val ws = _uiState.value.workspace
+        val closing = ws.tabs.find { it.id == tabId } ?: return
+        if (!closing.isHome && !closing.isPrivate) {
+            _uiState.update {
+                it.copy(
+                    closedTabs = (listOf(ClosedTabSnapshot(closing.title, closing.url, closing.spaceId)) + it.closedTabs).take(15)
+                )
+            }
+        }
+        var remaining = ws.tabs.filterNot { it.id == tabId }
+        val activeSpace = ws.activeSpaceId
+        if (remaining.none { it.spaceId == activeSpace }) {
+            val priv = ws.spaces.find { it.id == activeSpace }?.isPrivate == true
+            remaining = remaining + BrowserTab(
+                id = "tab-${UUID.randomUUID().toString().take(8)}",
+                spaceId = activeSpace,
+                title = "Home",
+                url = "brex://home",
+                isPrivate = priv,
+            )
+        }
+        val nextActive = if (ws.activeTabId == tabId) {
+            remaining.last { it.spaceId == activeSpace }.id
+        } else ws.activeTabId
+        updateWorkspace { it.copy(tabs = remaining, activeTabId = nextActive) }
+
+        if (closing.isPrivate && remaining.none { it.isPrivate }) {
+            CookieManager.getInstance().removeSessionCookies(null)
+        }
+    }
+
+    fun reopenLastClosedTab() {
+        val snap = _uiState.value.closedTabs.firstOrNull() ?: return
+        _uiState.update { it.copy(closedTabs = it.closedTabs.drop(1)) }
+        val restored = BrowserTab(
+            id = "tab-${UUID.randomUUID().toString().take(8)}",
+            spaceId = snap.spaceId,
+            title = snap.title,
+            url = snap.url,
+        )
+        updateWorkspace { ws ->
+            ws.copy(tabs = ws.tabs + restored, activeSpaceId = snap.spaceId, activeTabId = restored.id)
+        }
+    }
+
+    fun togglePinTab(tabId: String) {
+        updateWorkspace { ws ->
+            ws.copy(tabs = ws.tabs.map { if (it.id == tabId) it.copy(isPinned = !it.isPinned) else it })
+        }
+    }
+
+    fun toggleMuteTab(tabId: String) {
+        updateWorkspace { ws ->
+            ws.copy(tabs = ws.tabs.map { if (it.id == tabId) it.copy(isMuted = !it.isMuted) else it })
+        }
+    }
+
+    fun toggleDesktopModeForActiveTab() {
+        val activeId = _uiState.value.activeTab.id
+        updateWorkspace { ws ->
+            ws.copy(tabs = ws.tabs.map { if (it.id == activeId) it.copy(desktopMode = !it.desktopMode) else it })
+        }
+    }
+
+    fun sleepInactiveTabs() {
+        val activeId = _uiState.value.activeTab.id
+        var sleptCount = 0
+        updateWorkspace { ws ->
+            ws.copy(
+                tabs = ws.tabs.map { t ->
+                    if (t.id != activeId && !t.isPinned && !t.isHome && !t.isSleeping) {
+                        sleptCount++
+                        t.copy(isSleeping = true, isLoading = false)
+                    } else t
+                }
+            )
+        }
+        showToast(if (sleptCount > 0) "Put $sleptCount idle tab(s) to sleep to save RAM" else "No eligible active web tabs to sleep")
+    }
+
+    fun toggleSplitView() {
+        val t = _uiState.value.activeTab
+        if (t.isSplitActive) {
+            updateWorkspace { ws ->
+                ws.copy(tabs = ws.tabs.map { if (it.id == t.id) it.copy(splitSecondaryUrl = null) else it })
+            }
+            showToast("Split View closed")
+        } else {
+            val defaultSplit = if (t.isHome) "https://en.wikipedia.org" else "https://duckduckgo.com"
+            updateWorkspace { ws ->
+                ws.copy(tabs = ws.tabs.map { if (it.id == t.id) it.copy(splitSecondaryUrl = defaultSplit, splitRatio = 0.5f) else it })
+            }
+            showToast("Split View active — tap second bar to navigate")
+        }
+    }
+
+    fun updateSplitRatio(ratio: Float) {
+        val activeId = _uiState.value.activeTab.id
+        updateWorkspace { ws ->
+            ws.copy(tabs = ws.tabs.map { if (it.id == activeId) it.copy(splitRatio = ratio.coerceIn(0.25f, 0.75f)) else it })
+        }
+    }
+
+    fun onWebPageStarted(tabId: String, url: String) {
+        updateWorkspace { ws ->
+            ws.copy(
+                tabs = ws.tabs.map {
+                    if (it.id == tabId) it.copy(url = url, isLoading = true, progress = 12, blockedCount = 0)
+                    else it
+                }
+            )
+        }
+    }
+
+    fun onWebPageProgress(tabId: String, progress: Int) {
+        _uiState.update { state ->
+            state.copy(
+                workspace = state.workspace.copy(
+                    tabs = state.workspace.tabs.map {
+                        if (it.id == tabId) it.copy(progress = progress, isLoading = progress < 100)
+                        else it
+                    }
+                )
+            )
+        }
+    }
+
+    fun onWebPageFinished(tabId: String, url: String, title: String, canBack: Boolean, canForward: Boolean) {
+        val cleanTitle = title.trim().ifBlank { UrlClassifier.extractHost(url).ifBlank { url } }
+        val activeSpace = _uiState.value.activeSpace
+        updateWorkspace { ws ->
+            val updatedTabs = ws.tabs.map {
+                if (it.id == tabId) {
+                    it.copy(
+                        url = url,
+                        title = cleanTitle,
+                        canGoBack = canBack,
+                        canGoForward = canForward,
+                        isLoading = false,
+                        progress = 100,
+                        lastActiveAt = System.currentTimeMillis(),
+                    )
+                } else it
+            }
+            val updatedHistory = if (!activeSpace.isPrivate && !url.startsWith("brex://") && url.startsWith("http")) {
+                val host = UrlClassifier.extractHost(url)
+                val existing = ws.history.firstOrNull { it.url == url }
+                val entry = existing?.copy(
+                    title = cleanTitle,
+                    visitedAt = System.currentTimeMillis(),
+                    visitCount = existing.visitCount + 1,
+                ) ?: HistoryEntry(
+                    id = "hist-${UUID.randomUUID().toString().take(8)}",
+                    title = cleanTitle,
+                    url = url,
+                    domain = host,
+                    spaceId = activeSpace.id,
+                )
+                listOf(entry) + ws.history.filterNot { it.url == url }.take(399)
+            } else ws.history
+
+            ws.copy(tabs = updatedTabs, history = updatedHistory)
+        }
+    }
+
+    // ---- Shield & Ad Blocker + Management ----
+
+    fun onRequestBlocked(tabId: String, requestUrl: String, verdict: BlockVerdict) {
+        val evt = BlockedEvent(
+            id = UUID.randomUUID().toString().take(8),
+            host = verdict.host,
+            url = requestUrl,
+            category = verdict.category,
+            tabId = tabId,
+        )
+        _uiState.update { state ->
+            val ws = state.workspace
+            val updatedWs = ws.copy(
+                settings = ws.settings.copy(
+                    totalBlockedLifetime = ws.settings.totalBlockedLifetime + 1,
+                    estimatedBytesSaved = ws.settings.estimatedBytesSaved + 28_672L,
+                ),
+                tabs = ws.tabs.map { t ->
+                    if (t.id == tabId) t.copy(blockedCount = t.blockedCount + 1) else t
+                },
+            )
+            state.copy(
+                workspace = updatedWs,
+                blockedEvents = (listOf(evt) + state.blockedEvents).take(160),
+            )
+        }
+    }
+
+    fun setShowShieldInspector(show: Boolean) {
+        _uiState.update { it.copy(showShieldInspector = show) }
+    }
+
+    fun setShieldLevel(level: ShieldLevel) = updateSettings { it.copy(shieldLevel = level) }
+
+    fun toggleWhitelistForHost(host: String) {
+        val clean = host.trim().lowercase().removePrefix("www.")
+        if (clean.isEmpty()) return
+        updateSettings { s ->
+            val exists = s.whitelistedHosts.any { it.equals(clean, ignoreCase = true) }
+            val next = if (exists) s.whitelistedHosts.filterNot { it.equals(clean, ignoreCase = true) }
+            else s.whitelistedHosts + clean
+            s.copy(whitelistedHosts = next)
+        }
+    }
+
+    fun addCustomBlockedDomain(domain: String) {
+        val clean = domain.trim().lowercase().removePrefix("https://").removePrefix("http://").substringBefore("/")
+        if (clean.isEmpty()) return
+        updateSettings { s ->
+            if (clean in s.customBlockedDomains) s
+            else s.copy(customBlockedDomains = s.customBlockedDomains + clean)
+        }
+        showToast("Added $clean to custom blocklist")
+    }
+
+    fun removeCustomBlockedDomain(domain: String) {
+        updateSettings { s -> s.copy(customBlockedDomains = s.customBlockedDomains - domain) }
+    }
+
+    // ---- Bookmarks, History, Downloads ----
+
+    fun toggleBookmarkForCurrentTab() {
+        val t = _uiState.value.activeTab
+        if (t.isHome) return
+        val existing = _uiState.value.workspace.bookmarks.find { it.url == t.url }
+        if (existing != null) {
+            updateWorkspace { ws -> ws.copy(bookmarks = ws.bookmarks.filterNot { it.id == existing.id }) }
+            showToast("Removed from Bookmarks")
+        } else {
+            val item = BookmarkItem(
+                id = "bm-${UUID.randomUUID().toString().take(8)}",
+                title = t.title.ifBlank { t.url },
+                url = t.url,
+                folder = "Bookmarks",
+                spaceId = t.spaceId,
+            )
+            updateWorkspace { ws -> ws.copy(bookmarks = listOf(item) + ws.bookmarks) }
+            showToast("Saved bookmark")
+        }
+    }
+
+    fun saveToReadLater(title: String, url: String) {
+        if (url.startsWith("brex://")) return
+        val item = BookmarkItem(
+            id = "rl-${UUID.randomUUID().toString().take(8)}",
+            title = title.ifBlank { url },
+            url = url,
+            folder = "Read Later",
+            spaceId = _uiState.value.activeSpace.id,
+        )
+        updateWorkspace { ws ->
+            ws.copy(bookmarks = listOf(item) + ws.bookmarks.filterNot { it.url == url && it.folder == "Read Later" })
+        }
+        showToast("Saved to Read Later")
+    }
+
+    fun toggleBookmarkFavorite(id: String) {
+        updateWorkspace { ws ->
+            ws.copy(bookmarks = ws.bookmarks.map { if (it.id == id) it.copy(isFavorite = !it.isFavorite) else it })
+        }
+    }
+
+    fun deleteBookmark(id: String) {
+        updateWorkspace { ws -> ws.copy(bookmarks = ws.bookmarks.filterNot { it.id == id }) }
+    }
+
+    fun addBookmarkManual(title: String, url: String, folder: String, isFav: Boolean) {
+        val cleanUrl = UrlClassifier.tryNormalizeNavigableUrl(url, true) ?: return
+        val item = BookmarkItem(
+            id = "bm-${UUID.randomUUID().toString().take(8)}",
+            title = title.trim().ifBlank { UrlClassifier.extractHost(cleanUrl) },
+            url = cleanUrl,
+            folder = folder.trim().ifBlank { "Bookmarks" },
+            spaceId = _uiState.value.activeSpace.id,
+            isFavorite = isFav,
+        )
+        updateWorkspace { ws -> ws.copy(bookmarks = listOf(item) + ws.bookmarks) }
+    }
+
+    fun clearHistory(olderThanMs: Long? = null) {
+        if (olderThanMs == null) {
+            updateWorkspace { it.copy(history = emptyList()) }
+            showToast("History cleared")
+        } else {
+            val cutoff = System.currentTimeMillis() - olderThanMs
+            updateWorkspace { it.copy(history = it.history.filter { h -> h.visitedAt < cutoff }) }
+            showToast("Recent history cleared")
+        }
+    }
+
+    fun deleteHistoryEntry(id: String) {
+        updateWorkspace { ws -> ws.copy(history = ws.history.filterNot { it.id == id }) }
+    }
+
+    fun enqueueDownload(context: Context, url: String, userAgent: String, contentDisposition: String, mimeType: String, contentLength: Long) {
+        val guessedName = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType).ifBlank { "download.bin" }
+        var sysId = -1L
+        runCatching {
+            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val req = DownloadManager.Request(Uri.parse(url))
+                .setMimeType(mimeType)
+                .addRequestHeader("User-Agent", userAgent)
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, guessedName)
+            sysId = dm.enqueue(req)
+        }
+        val entry = DownloadEntry(
+            id = "dl-${UUID.randomUUID().toString().take(8)}",
+            fileName = guessedName,
+            url = url,
+            mimeType = mimeType,
+            bytesTotal = contentLength,
+            status = if (sysId >= 0) "Downloading" else "Failed",
+            systemDownloadId = sysId,
+        )
+        updateWorkspace { ws -> ws.copy(downloads = listOf(entry) + ws.downloads) }
+        showToast("Downloading $guessedName")
+    }
+
+    fun removeDownloadRecord(id: String) {
+        updateWorkspace { ws -> ws.copy(downloads = ws.downloads.filterNot { it.id == id }) }
+    }
+
+    // ---- Userscripts / Extensions, Site Permissions & Cache Cleaner ----
+
+    fun toggleUserscript(id: String) {
+        updateWorkspace { ws ->
+            ws.copy(userscripts = ws.userscripts.map { if (it.id == id) it.copy(enabled = !it.enabled) else it })
+        }
+    }
+
+    fun addCustomUserscript(name: String, description: String, matchPattern: String, jsCode: String, cssCode: String) {
+        if (name.isBlank()) return
+        val rule = UserscriptRule(
+            id = "usr-${UUID.randomUUID().toString().take(8)}",
+            name = name.trim(),
+            description = description.trim().ifBlank { "Custom user extension" },
+            matchPattern = matchPattern.trim().ifBlank { "*" },
+            jsCode = jsCode.trim(),
+            cssCode = cssCode.trim(),
+            enabled = true,
+            isBuiltIn = false,
+        )
+        updateWorkspace { ws -> ws.copy(userscripts = listOf(rule) + ws.userscripts) }
+        showToast("Installed ${rule.name}")
+    }
+
+    fun deleteUserscript(id: String) {
+        updateWorkspace { ws -> ws.copy(userscripts = ws.userscripts.filterNot { it.id == id && !it.isBuiltIn }) }
+    }
+
+    fun upsertSitePermission(rule: SitePermissionRule) {
+        updateWorkspace { ws ->
+            val rest = ws.sitePermissions.filterNot { it.host.equals(rule.host, ignoreCase = true) }
+            ws.copy(sitePermissions = listOf(rule) + rest)
+        }
+    }
+
+    fun deleteSitePermission(host: String) {
+        updateWorkspace { ws -> ws.copy(sitePermissions = ws.sitePermissions.filterNot { it.host.equals(host, ignoreCase = true) }) }
+    }
+
+    fun refreshCacheStats() {
+        _uiState.update { it.copy(cacheBytes = measureAppCacheBytes()) }
+    }
+
+    private fun measureAppCacheBytes(): Long {
+        fun dirBytes(dir: File?): Long {
+            if (dir == null || !dir.exists()) return 0L
+            return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        }
+        return dirBytes(app.cacheDir) + dirBytes(File(app.dataDir, "app_webview"))
+    }
+
+    fun clearWebCacheAndCookies(clearCookies: Boolean, clearSiteStorage: Boolean) {
+        runCatching { app.cacheDir.deleteRecursively() }
+        if (clearCookies) {
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+        }
+        if (clearSiteStorage) {
+            WebStorage.getInstance().deleteAllData()
+        }
+        refreshCacheStats()
+        showToast(if (clearCookies) "Cache, cookies & site storage cleared" else "Cache cleared")
+    }
+
+    // ---- Passwords Vault (Android Keystore Encrypted) ----
+
+    fun setPasswordsUnlocked(unlocked: Boolean) {
+        _uiState.update { it.copy(passwordsUnlocked = unlocked) }
+    }
+
+    fun addOrUpdatePassword(domain: String, title: String, username: String, password: String, notes: String = "") {
+        val cleanDomain = domain.trim().lowercase().removePrefix("https://").removePrefix("http://").substringBefore("/")
+        if (cleanDomain.isEmpty() || username.isBlank() || password.isEmpty()) return
+        val item = PasswordCredential(
+            id = "pw-${UUID.randomUUID().toString().take(8)}",
+            domain = cleanDomain,
+            title = title.trim().ifBlank { cleanDomain },
+            username = username.trim(),
+            password = password,
+            notes = notes.trim(),
+        )
+        val next = listOf(item) + _uiState.value.passwords
+        vault.savePasswords(next)
+        _uiState.update { it.copy(passwords = next) }
+        showToast("Saved login to AES-256 Vault")
+    }
+
+    fun deletePassword(id: String) {
+        val next = _uiState.value.passwords.filterNot { it.id == id }
+        vault.savePasswords(next)
+        _uiState.update { it.copy(passwords = next) }
+    }
+
+    // ---- AI Assistant & Vault Keys ----
+
+    fun openAiSheet() {
+        _uiState.update { it.copy(showAiSheet = true) }
+    }
+
+    fun closeAiSheet() {
+        _uiState.update { it.copy(showAiSheet = false) }
+    }
+
+    fun updateExtractedBody(text: String) {
+        _uiState.update { it.copy(lastExtractedBody = text) }
+    }
+
+    fun openReaderMode(title: String, url: String, body: String) {
+        _uiState.update {
+            it.copy(
+                lastExtractedBody = body,
+                readerDocument = ReaderDocument(title, url, body),
+            )
+        }
+    }
+
+    fun closeReaderMode() {
+        _uiState.update { it.copy(readerDocument = null) }
+    }
+
+    fun saveAiApiKey(provider: AiProviderKind, rawKey: String) {
+        vault.setAiKey(provider, rawKey)
+        val has = vault.hasAiKey(provider)
+        _uiState.update {
+            it.copy(
+                keySaveStatus = it.keySaveStatus + (provider to has),
+                keyTestOutput = if (has) "${provider.label} key encrypted & saved in Android Keystore" else "${provider.label} key cleared",
+            )
+        }
+    }
+
+    fun clearAiApiKey(provider: AiProviderKind) {
+        vault.clearAiKey(provider)
+        _uiState.update {
+            it.copy(
+                keySaveStatus = it.keySaveStatus + (provider to false),
+                keyTestOutput = "${provider.label} key cleared from vault",
+            )
+        }
+    }
+
+    fun maskedAiKey(provider: AiProviderKind): String = vault.maskedKey(provider)
+
+    fun testAiConnection() {
+        val s = _uiState.value.workspace.settings
+        val provider = s.activeAiProvider
+        val key = vault.getAiKey(provider)
+        _uiState.update { it.copy(keyTestOutput = "Testing ${provider.label}…") }
+        viewModelScope.launch {
+            val res = AiAssistantEngine.ask(
+                provider = provider,
+                model = s.activeAiModel,
+                apiKey = key,
+                ollamaEndpoint = s.ollamaEndpoint,
+                prompt = "Reply with only: BrexSearch OK",
+                pageTitle = "Diagnostics",
+                pageUrl = "brex://diagnostics",
+                pageText = "Connectivity check for BrexSearch Android AI Vault.",
+            )
+            _uiState.update {
+                it.copy(
+                    keyTestOutput = if (res.isError) res.content else "Connected: ${res.providerLabel} responded cleanly."
+                )
+            }
+        }
+    }
+
+    fun askAi(prompt: String, overrideBody: String? = null) {
+        val clean = prompt.trim()
+        if (clean.isEmpty()) return
+        val tab = _uiState.value.activeTab
+        val s = _uiState.value.workspace.settings
+        val provider = s.activeAiProvider
+        val key = vault.getAiKey(provider)
+        val bodyText = overrideBody ?: _uiState.value.lastExtractedBody
+
+        val userMsg = AiMessage(
+            id = "u-${UUID.randomUUID().toString().take(8)}",
+            isUser = true,
+            content = clean,
+        )
+        _uiState.update {
+            it.copy(
+                aiMessages = it.aiMessages + userMsg,
+                aiBusy = true,
+            )
+        }
+
+        viewModelScope.launch {
+            val res = AiAssistantEngine.ask(
+                provider = provider,
+                model = s.activeAiModel,
+                apiKey = key,
+                ollamaEndpoint = s.ollamaEndpoint,
+                prompt = clean,
+                pageTitle = tab.title,
+                pageUrl = tab.url,
+                pageText = bodyText,
+            )
+            val botMsg = AiMessage(
+                id = "a-${UUID.randomUUID().toString().take(8)}",
+                isUser = false,
+                content = res.content,
+                providerLabel = res.providerLabel,
+                isError = res.isError,
+            )
+            _uiState.update {
+                it.copy(
+                    aiMessages = it.aiMessages + botMsg,
+                    aiBusy = false,
+                )
+            }
+        }
+    }
+
+    fun clearAiConversation() {
+        _uiState.update { it.copy(aiMessages = emptyList()) }
+    }
+
+    // ---- Management Hub, Find & Backup ----
+
+    fun openManagement(section: ManagementSection = ManagementSection.SHIELD) {
+        refreshCacheStats()
+        _uiState.update {
+            it.copy(
+                showManagementHub = true,
+                managementSection = section,
+                showTabsSheet = false,
+                showShieldInspector = false,
+            )
+        }
+    }
+
+    fun closeManagement() {
+        _uiState.update { it.copy(showManagementHub = false) }
+    }
+
+    fun toggleFindInPage(show: Boolean? = null) {
+        _uiState.update {
+            val next = show ?: !it.findInPageVisible
+            it.copy(findInPageVisible = next, findQuery = if (next) it.findQuery else "")
+        }
+    }
+
+    fun updateFindQuery(q: String) {
+        _uiState.update { it.copy(findQuery = q) }
+    }
+
+    fun exportWorkspaceJson(): String = repository.exportBackupJson(_uiState.value.workspace)
+
+    fun importWorkspaceJson(raw: String): Boolean {
+        val imported = repository.importBackupJson(raw) ?: return false
+        updateWorkspace { imported }
+        showToast("Workspace backup imported cleanly")
+        return true
+    }
+
+    fun buildAutotypeSuggestions(query: String) =
+        AutotypeEngine.buildLocalSuggestions(
+            rawQuery = query,
+            bookmarks = _uiState.value.workspace.bookmarks,
+            history = _uiState.value.workspace.history,
+            engine = _uiState.value.workspace.settings.defaultSearchEngine,
+            remoteSuggestions = _uiState.value.remoteSuggestions,
+        )
+}

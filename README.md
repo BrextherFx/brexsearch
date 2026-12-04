@@ -1,41 +1,43 @@
-# BrexSearch v1.0.37
+# BrexSearch v1.0.38
 
-**BrexSearch v1.0.37** is a standalone, Chromium-powered native Windows desktop browser built with **Rust**, **Chromium Embedded Framework (CEF)**, **Win32/DWM**, **SQLite**, **React**, and **TypeScript**.
+**BrexSearch v1.0.38** brings **BrexSearch** to both **Windows Desktop** (standalone **Chromium 158 / CEF** + **Rust** + **React/TypeScript**) and **Android** (native **Kotlin** + **Jetpack Compose** + **Material 3**).
 
-Instead of depending on Microsoft Edge WebView2, BrexSearch bundles its own multi-process, hardware-accelerated Chromium runtime (`158.0.6+g23f1736+chromium-158.0.8127.89`) directly inside the application package.
+On Windows, instead of depending on Microsoft Edge WebView2, BrexSearch bundles its own multi-process, hardware-accelerated Chromium runtime (`158.0.6+g23f1736+chromium-158.0.8127.89`). On Android (`android/`), BrexSearch delivers a frosted orbital browser powered by Chromium WebView, hardware-backed Android Keystore encryption, real-time ad/tracker blocking, a full Software & Browser Management Hub, a 4-step Setup Guide, and an interactive 3D HoloSpot Member ID Card.
 
 ## Highlights
 
-- **Standalone Chromium Engine (`crates/brex_chromium`):** Uses CEF `bootstrap.exe` (`BrexSearch.exe`) + `BrexSearch.dll` (`RunWinMain`) with Chromium's Windows sandbox enabled across browser, GPU, utility, and renderer processes.
-- **Modular React + TypeScript Shell (`frontend/`):** Runs natively on the privileged `brex://app/` custom scheme, strictly separated from untrusted web pages (`window.brexChrome` vs. `window.brexPage`).
-- **Arc-Inspired Onboarding & Vertical HoloSpot 3D Work ID (`WelcomeModal`, `BrexMemberIdCard`):** 4-step first-run setup configuring look (`Eclipse Noir`, `Zenith Ivory`, `Horizon Blue`), workspace defaults, Privacy Shield & AI, followed by collecting **First Name**, **Age**, and **Role** onto a vertical brushed-metal WebGL2 diffraction-grating Work ID card (`Holo Chrome` & `Holo Dark` finishes, front/back flip, capability stamps, and barcode) accessible from TopBar (**Profiles & Member ID**), **Settings › General**, and Setup.
-- **Generative Orbital Home Wallpapers (`OrbitalWallpaper`, `HOME_THEME_PRESETS`):** Clean uncluttered Home Screen hero featuring high-DPI procedural orbital stipple-ring artworks (`Eclipse Noir`, `Zenith Ivory`, `Terracotta Orbit`, `Lunar Slate`) paired with adaptive contrast and live theme switching.
-- **Workspaces & Productivity:** Right-anchored OKLab `0–11` rotary Space contrast & color controller (`SpacesDialModal`), 8 paired swatches + custom colors, Auto/Dark/Light mode, interactive Split Views (2–4 panes with inline autotype search & draggable dividers), 4-column Sidebar Favorites grid + collapsible `Read Later` / custom folders, one-click Demo Workspace, Better Meetings (Call + Notes split pairing), and wide unclipped **Decks Studio** (`880px`) slide deck generator.
-- **AI Assistant & DPAPI Vault (`brex_services`, `brex_data`):** Built-in Local Offline Workspace Analyzer alongside Google Gemini, OpenAI, Anthropic Claude, OpenRouter, Ollama, and LM Studio with Windows DPAPI key encryption (`Saved in Vault` status badges & `Test` diagnostics) and unified Win32 message-loop UI wakeups.
-- **Privacy & Security (`crates/brex_security`):** Windows DPAPI encrypted vault (`vault.dat`), Windows Hello reveal gate, BrexSearch Shield tracker/ad domain blocker, click-tracker stripping, `Sec-GPC: 1`, HTTPS-First upgrades, per-profile/per-space/incognito `CefRequestContext` cookie isolation, and signed coding-agent Named Pipe access control.
-- **Relational SQLite Persistence (`crates/brex_data`):** Versioned WAL SQLite database (`brexsearch.db`) with automatic one-time migration and safety backup (`legacy_json_backup/`) from earlier v1.0.36 JSON snapshots.
+- **Cross-Platform Desktop + Native Android (`BrexSearch.exe` + `BrexSearch-Android`):** Shared design language across Windows Chromium (`crates/` + `frontend/`) and Android Compose (`android/`).
+- **Standalone Chromium Engine on Windows (`crates/brex_chromium`):** Uses CEF `bootstrap.exe` (`BrexSearch.exe`) + `BrexSearch.dll` (`RunWinMain`) with Chromium's Windows sandbox enabled across browser, GPU, utility, and renderer processes.
+- **BrexSearch Shield & Ad Blocker (Windows & Android):** Network-level ad, analytics, social pixel, cryptominer, cookie-nag, and YouTube ad telemetry interception, cosmetic CSS hiding, Click-Tracker URL stripping (`fbclid`, `gclid`, `ttclid`), HTTPS-First upgrades, per-site whitelists, custom domain blocklists, and live interception logs.
+- **Arc-Inspired Setup Guide & Interactive 3D HoloSpot Member ID (`WelcomeModal`, `SetupGuideOverlay`, `BrexMemberIdCard`):** 4-step first-run onboarding configuring look (`Eclipse Noir`, `Zenith Ivory`, `Terracotta Orbit`, `Lunar Slate`, `Horizon Blue`), workspace navigation, Shield & AI, followed by minting a personal brushed-metal holographic ID card (`First Name`, `Age`, `Role`, `Holo Chrome` / `Holo Dark`, 3D tilt, front/back flip, capability stamps, and PNG card share on Android) revealed right after setup completes.
+- **Generative Orbital Home Wallpapers (`OrbitalWallpaper`):** Crisp procedural orbital stipple-ring artworks (`Eclipse Noir`, `Zenith Ivory`, `Terracotta Orbit`, `Lunar Slate`) paired with adaptive contrast and live theme switching.
+- **OKLab Workspaces & Software Management:** Perceptual OKLab `0–11` rotary Space contrast & color dial, 8 paired swatches + custom colors, Auto/Dark/Light mode, interactive Split Views with draggable dividers, 4-column Favorites grid + `Read Later` / custom folders, Userscripts & Content Extensions engine, Site Permissions & Cache/Storage Cleaner, Biometric/Keystore Password Vault, Downloads & History managers, Offline + Cloud AI Assistant, and JSON workspace backup.
 
-## What's New & Fixed in v1.0.37
+## What's New & Fixed in v1.0.38
 
-### New Features
-- **Standalone Chromium CEF Runtime & Rust Multi-Crate Architecture:** Migrated from WebView2 to bundled Chromium `158` (`brex_chromium`, `brex_browser`, `brex_ipc`, `brex_profiles`, `brex_security`, `brex_downloads`, `brex_extensions`, `brex_sync`, and SQLite storage `brexsearch.db`).
-- **Modular React 19 + TypeScript UI (`frontend/`):** Replaced monolithic embedded HTML/JS/CSS with structured TypeScript components and Zustand state sync across all internal `search://*` pages (`settings`, `bookmarks`, `history`, `downloads`, `passwords`, `importing`, `whatsnew`).
-- **Arc-Style Onboarding & Vertical WebGL2 HoloSpot Work ID Pass:** Guides new users through theme, workflow, privacy, and AI setup, then mints a vertical brushed-metal WebGL2 diffraction-grating ID card (`First Name`, `Age`, `Role`, `Holo Chrome` / `Holo Dark`, front/back flip) accessible via the **Profiles & Member ID** TopBar icon and **Settings › General**.
-- **Generative Orbital Home Wallpapers (`OrbitalWallpaper`):** Added `Eclipse Noir` (default), `Zenith Ivory`, `Terracotta Orbit`, and `Lunar Slate` procedural stipple-ring artworks with clean minimal Home composer framing.
-- **Right-Side Theme & Space Color Studio:** Floating top-right `.space-popover` with aligned `0–11` notched rotary dial, 60fps Pointer Capture preview, custom hex color picker, and glass tint slider.
-- **Sidebar Organizer & Demo Workspace:** Compact 4-column Favorites grid, `Read Later` & custom Sidebar folders, `Save to Read Later` actions, bottom AI Assistant toggle, and `Load Demo Workspace`.
+### BrexSearch for Android (`android/`, `com.brexther.brexsearch`)
+- **Native Jetpack Compose & Material 3 Glass UI:** Edge-to-edge mobile shell with generative **Orbital Wallpapers** (`OrbitalWallpaper.kt`), ergonomic bottom Arc pill or top classic address bar toggle, Split View panes with draggable divider, and Reader Mode with adjustable font sizing and sepia/dark paper themes.
+- **BrexSearch Shield Ad & Tracker Blocker (`ShieldEngine.kt`, `WebViewHostManager.kt`):** Hooks directly into Android `WebViewClient.shouldInterceptRequest` (`Off` / `Standard` / `Strict` levels), strips click trackers (`ClickTrackerStripper`), upgrades `http://` to `https://` (`UrlClassifier`), hides cosmetic ad containers & cookie banners, mutes/skips YouTube pre-rolls, and shows live blocked counts + per-host interception feeds.
+- **4-Step Setup Guide & Immediate Minted ID Card Reveal (`SetupGuideModal.kt`, `BrexMemberIdCard.kt`):** Guides users through Look & Wallpaper -> Navigation & Demo Workspace -> Shield, Dusk & AI -> Identity (`First Name`, `Age`, `Role`), then immediately unveils their interactive 3D tiltable & flippable holographic Member ID Pass (using AGSL `RuntimeShader` on Android 13+ with Canvas shader fallback on Android 8–12 and native PNG share export).
+- **9-Module Software & Browser Control Center (`ManagementHubScreen.kt`):**
+  1. **Shield & Ad Blocker:** Protection level, lifetime blocked counter & bandwidth saved, custom blocklists, site whitelist, live traffic log.
+  2. **Spaces & Tab Manager:** Standard & Private (Incognito) Spaces, OKLab `0–11` rotary tint dial (`SpaceColorStudioSheet`), tab pin/mute/sleep idle tabs, reopen closed tabs, `Load Demo Workspace`.
+  3. **Software & Userscripts Engine:** Toggle built-in extensions (*Cookie Banner Auto-Dismiss*, *Mobile Layout & Anti-Nag Guard*, *YouTube Ad & Shelf Suppressor*) or install custom JS/CSS userscripts per domain.
+  4. **Site Permissions & Storage Cleaner:** Live measured WebView/Cache size, selective Cache / Cookie / Site Storage wipe, and per-host JavaScript, Cookie, Dusk Dark Mode, and Desktop Mode controls.
+  5. **Bookmarks & Read Later Manager:** Folders, 4-column Favorites editor, quick add/star/delete.
+  6. **History & Activity Timeline:** Searchable domain history with 1-tap Clear Last Hour / Clear All.
+  7. **Downloads Manager:** Routes web downloads through Android `DownloadManager` with tracking list.
+  8. **AES-256 Encrypted Password Vault (`VaultStorage.kt`):** Hardware-backed Android Keystore `EncryptedSharedPreferences`, optional `BiometricPrompt` lock, password generator, and clipboard copy.
+  9. **Settings, AI Assistant Vault & JSON Backup:** Built-in Local Offline Page Summarizer + Keystore-encrypted keys for Gemini, OpenAI, Anthropic Claude, OpenRouter & Ollama (`Saved in Android Keystore` + `Test` diagnostics), Setup Guide relaunch, and full workspace JSON export.
+- **Release Packaging Hardening:** Added complete R8 ProGuard keep/dontwarn rules (`proguard-rules.pro`) for Tink crypto annotations so minified release APKs build cleanly.
 
-### Bug Fixes & Polish
-- **Home Hero & TopBar Address Bar Fixes:** Removed cluttered Home promo badge and marketing tagline over wallpapers, restored TopBar address pill & `Ctrl+L` click-to-open Omnibox on all `search://*` internal pages, wired the `hideProfileButton` TopBar icon, and fixed light-paper label contrast in Theme Gallery and Settings › Appearance.
-- **AI Assistant Key Persistence & Responsiveness:** Fixed DPAPI vault save/clear return handling and camelCase IPC key messages (`Saved in Vault` / `Needs Key`), added 350ms local-discovery timeout & fast built-in analyzer fallback (`Local`), stripped Gemini `"models/"` prefix normalization, and unified `CefPumpTick | Wake` in the Win32 loop so async replies never stall.
-- **Split View Rendering & Search Focus:** Normalized fractional Rust pane sizes (`[0.5, 0.5]`) into percentages so Split panes render evenly at 50/50 instead of collapsing; styled `.home-search-input` cleanly with transparent glass backdrop and made `.home-autotype-dropdown.dark` opaque (`#181b24`) to stop text bleed-through; focused inline Split pane inputs directly instead of blocking them with `OmniboxModal`.
-- **Autotype & Filename Classification:** Fixed `z-index` layering on `.home-composer-wrap` / `.home-autotype-dropdown` over quick tiles and ensured dot-containing tech terms (`next.js`, `vue.js`, `main.rs`) route to web search instead of DNS errors.
-- **Decks Studio & Chrome Layout:** Overrode `.modal-card` max-width clamp so `.deck-modal-card` opens at full `880px` without clipping `Delete`, deduplicated hovered link bubbles across live web frames (`!isLiveWebUrl`), and enforced `white-space: nowrap` on `.btn` controls across Settings, Extensions, Bookmarks, History, Downloads, and Passwords.
-- **Installer & Binary Hardening:** Updated PE metadata, manifests, SHA-256 checksums, Inno Setup installer (`BrexSearchSetup-1.0.37-win-x64.exe`), portable archive (`BrexSearch-1.0.37-win-x64-portable.zip`), and Windows Defender verification via `scripts/build-release.ps1`.
+### Desktop Alignment (`v1.0.38`)
+- Synchronized desktop workspace manifests (`Cargo.toml`, `frontend/package.json`, `BrexSearchSetup.iss`, `crates/brex_app/build.rs`), Member ID card labels (`V1.0.38`), and `What's New` headings to `v1.0.38` alongside all `v1.0.37` Chromium/UI fixes.
 
-## Quick Build (Windows 11/10 x64)
+## Quick Build
 
-Prerequisites: Rust (`rustc`), MSVC Build Tools / Windows SDK (`rc.exe`), CMake & Ninja (bundled or in `PATH`), Node.js & npm, and Inno Setup 6 (`ISCC.exe` for installer builds).
+### Windows 11/10 x64
+Prerequisites: Rust (`rustc`), MSVC Build Tools / Windows SDK (`rc.exe`), CMake & Ninja, Node.js & npm, and Inno Setup 6 (`ISCC.exe` for installer builds).
 
 ```powershell
 cd BrexSearch
@@ -45,11 +47,21 @@ cargo test --workspace
 cargo build --release -p brex_app
 ```
 
-For full installer + portable ZIP packaging, run:
+For full Windows installer + portable ZIP packaging:
 
 ```powershell
 .\scripts\build-release.ps1
 ```
+
+### Android (API 26+ / Target SDK 35)
+Prerequisites: JDK 21 and Android SDK (`platforms;android-35`, `build-tools;35.0.0`).
+
+```powershell
+cd BrexSearch/android
+.\gradlew.bat testDebugUnitTest assembleDebug assembleRelease
+```
+
+APKs output to `android/app/build/outputs/apk/debug/app-debug.apk` and `android/app/build/outputs/apk/release/app-release.apk`.
 
 ## Documentation
 
