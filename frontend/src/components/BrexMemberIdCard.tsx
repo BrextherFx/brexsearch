@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { Check, Download, RefreshCw, Share2 } from 'lucide-react';
 
 export interface BrexMemberIdCardProps {
   firstName: string;
@@ -14,180 +14,286 @@ export interface BrexMemberIdCardProps {
   aiEnabled?: boolean;
 }
 
-const VERT_SRC = `#version 300 es
-in vec2 aPos;
-out vec2 vUv;
-void main() {
-  vUv = aPos * 0.5 + 0.5;
-  gl_Position = vec4(aPos, 0.0, 1.0);
-}`;
+type CardVariant = 'editorial' | 'obsidian' | 'cobalt';
 
-// Inspired by DmitryKurash/holospot grating dispersion + brushed aluminum specular relief
-const FRAG_SRC = `#version 300 es
-precision highp float;
-in vec2 vUv;
-out vec4 outColor;
-
-uniform vec2 uTilt;
-uniform float uTime;
-uniform float uDarkMode;
-
-float hash12(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
+interface EditorialPalette {
+  paper: string;
+  ink: string;
+  inkMuted: string;
+  artGradA: string;
+  artGradB: string;
+  artArc: string;
+  artMoon: string;
+  artPlanet: string;
+  border: string;
 }
 
-// Smooth CIE spectral wavelength dispersion (lambda in [0..1] across 400..680nm)
-vec3 spectral(float t) {
-  float x = fract(t);
-  vec3 c = clamp(vec3(
-    abs(x * 6.0 - 3.0) - 1.0,
-    2.0 - abs(x * 6.0 - 2.0),
-    2.0 - abs(x * 6.0 - 4.0)
-  ), 0.0, 1.0);
-  return pow(c, vec3(0.85));
+const PALETTES: Record<CardVariant, EditorialPalette> = {
+  editorial: {
+    paper: '#FFFBE8',
+    ink: '#DF3B24',
+    inkMuted: 'rgba(223, 59, 36, 0.72)',
+    artGradA: '#F6BE9E',
+    artGradB: '#EB785C',
+    artArc: '#FBDAC9',
+    artMoon: '#FFF6E6',
+    artPlanet: '#E86344',
+    border: 'rgba(223, 59, 36, 0.22)',
+  },
+  obsidian: {
+    paper: '#0C0C0F',
+    ink: '#FAFAFA',
+    inkMuted: 'rgba(250, 250, 250, 0.68)',
+    artGradA: '#27272A',
+    artGradB: '#18181B',
+    artArc: '#3F3F46',
+    artMoon: '#F4F4F5',
+    artPlanet: '#F43F5E',
+    border: 'rgba(255, 255, 255, 0.16)',
+  },
+  cobalt: {
+    paper: '#F7F8FC',
+    ink: '#1D4ED8',
+    inkMuted: 'rgba(29, 78, 216, 0.72)',
+    artGradA: '#BFDBFE',
+    artGradB: '#3B82F6',
+    artArc: '#DBEAFE',
+    artMoon: '#F8FAFC',
+    artPlanet: '#2563EB',
+    border: 'rgba(29, 78, 216, 0.22)',
+  },
+};
+
+function deriveThreeLetterCode(name: string): string {
+  const letters = name.replace(/[^a-zA-Z]/g, '').toUpperCase();
+  if (letters.length === 0) return 'BRX';
+  if (letters.length <= 3) return letters.padEnd(3, 'X');
+  const first = letters[0];
+  const mid = letters[Math.floor(letters.length / 2)];
+  const last = letters[letters.length - 1];
+  return `${first}${mid}${last}`;
 }
 
-void main() {
-  vec2 uv = vUv;
-  vec2 p = uv - 0.5;
-  p.x *= 0.66;
+function formatMintedDate(): string {
+  const d = new Date();
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `${months[d.getMonth()]} ${String(d.getDate()).padStart(2, '0')}, ${d.getFullYear()}`;
+}
 
-  // Gentle breathing offset so static preview gleams naturally
-  vec2 tilt = uTilt + vec2(sin(uTime * 0.7) * 0.09, cos(uTime * 0.55) * 0.07);
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
 
-  // Smooth hourglass radial diffraction field (silkier brushed-metal pinch, no hard zigzags)
-  float radialSpread = sqrt(p.x * p.x + p.y * p.y * 0.22 + 0.015);
-  float pinch = p.x / (abs(p.y) + 0.16);
-  float angle = atan(p.y + 0.0001, p.x * 1.35 + 0.00002);
-  float fineBrush = (hash12(vec2(floor(uv.y * 620.0), floor(uv.x * 22.0))) - 0.5) * 0.075
-                  + (hash12(vec2(floor(uv.y * 260.0), floor(uv.x * 7.0))) - 0.5) * 0.045;
-  float scratch1 = smoothstep(0.988, 1.0, hash12(vec2(floor((uv.x * 0.85 + uv.y * 1.4) * 210.0), floor(uv.y * 22.0))));
-  float scratch2 = smoothstep(0.990, 1.0, hash12(vec2(floor((uv.x * 1.15 - uv.y * 0.75) * 180.0), floor(uv.x * 16.0))));
+/**
+ * Renders the exact same editorial poster Member ID Card to a crisp 1080x1600 PNG canvas
+ * so exported/shared cards match the live 3D card pixel-for-pixel.
+ */
+export function renderEditorialIdCardPng(opts: {
+  name: string;
+  subtitle: string;
+  code: string;
+  dateStr: string;
+  variant: CardVariant;
+  spaceHex?: string;
+}): HTMLCanvasElement {
+  const W = 1080;
+  const H = 1600;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+  const pal = PALETTES[opts.variant];
 
-  // Directional lamp specular band driven by pointer tilt
-  vec2 lightDir = normalize(vec2(0.42 + tilt.x * 1.25, -0.52 + tilt.y * 1.15));
-  float sweep = exp(-pow(dot(p, lightDir) * 3.0 - tilt.x * 0.65, 2.0));
-  float edgeGlow = pow(1.0 - smoothstep(0.0, 0.55, 0.52 - max(abs(uv.x - 0.5), abs(uv.y - 0.5))), 2.4);
+  // Outer warm matte card stock
+  ctx.save();
+  drawRoundedRectPath(ctx, 0, 0, W, H, 56);
+  ctx.clip();
+  ctx.fillStyle = pal.paper;
+  ctx.fillRect(0, 0, W, H);
 
-  // Grating wavelength dispersion phase (silky brushed aluminum butterfly diffraction)
-  float lambda = angle / 6.2831853 + pinch * 0.065 + dot(p, tilt * 1.05) + radialSpread * 0.12 + fineBrush * 0.4;
-  vec3 foil = spectral(lambda) * 0.65 + spectral(lambda + 0.07) * 0.35;
+  // Top geometric orbital artwork window (matches reference image proportions)
+  const pad = 72;
+  const artX = pad;
+  const artY = pad;
+  const artW = W - pad * 2;
+  const artH = Math.round(artW * 0.94);
 
-  // Mask diffraction into central hourglass pinwheel + outer diagonal flare
-  float hourglass = exp(-abs(p.x) / (abs(p.y) * 0.85 + 0.12));
-  float coneMask = clamp(0.18 + 0.76 * hourglass + edgeGlow * 0.55 + sweep * 0.42, 0.0, 1.15);
+  ctx.save();
+  drawRoundedRectPath(ctx, artX, artY, artW, artH, 20);
+  ctx.clip();
 
-  // Brushed pewter-chrome vs matte charcoal-obsidian metal base (preserves crisp white typography)
-  vec3 chromeBase = vec3(0.46, 0.48, 0.51) + fineBrush + vec3(sweep * 0.16);
-  vec3 darkBase = vec3(0.065, 0.072, 0.088) + fineBrush * 0.35 + vec3(sweep * 0.11);
-  vec3 base = mix(chromeBase, darkBase, uDarkMode);
+  const grad = ctx.createLinearGradient(artX, artY, artX + artW, artY + artH);
+  grad.addColorStop(0, pal.artGradA);
+  grad.addColorStop(1, pal.artGradB);
+  ctx.fillStyle = grad;
+  ctx.fillRect(artX, artY, artW, artH);
 
-  float foilStrength = mix(0.56, 0.44, uDarkMode) * coneMask * (0.36 + 0.64 * sweep + length(tilt) * 0.35);
-  vec3 col = mix(base, base * 0.45 + foil * mix(0.74, 0.92, uDarkMode), clamp(foilStrength, 0.0, 0.76));
+  // Sweeping outer crescent circle
+  ctx.fillStyle = pal.artArc;
+  ctx.beginPath();
+  ctx.arc(artX + artW * 0.71, artY + artH * 0.70, artW * 0.605, 0, Math.PI * 2);
+  ctx.fill();
 
-  // Crisp subtle brushed micro-scratch specular glints
-  col += vec3(0.92, 0.96, 1.0) * (sweep * mix(0.14, 0.12, uDarkMode) + (scratch1 + scratch2) * (0.14 + sweep * 0.42));
-  col = clamp(col, 0.0, 0.92);
-  outColor = vec4(col, 1.0);
-}`;
+  // Upper soft cream oval moon
+  ctx.save();
+  ctx.translate(artX + artW * 0.55, artY + artH * 0.225);
+  ctx.rotate((-26 * Math.PI) / 180);
+  ctx.fillStyle = pal.artMoon;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, artW * 0.165, artW * 0.132, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 
-function HoloFoilCanvas({
-  tiltRef,
-  dark,
-}: {
-  tiltRef: React.MutableRefObject<{ nx: number; ny: number }>;
-  dark: boolean;
-}) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const darkRef = useRef(dark);
-  darkRef.current = dark;
+  // Lower-left soft cream vertical oval moon
+  ctx.save();
+  ctx.translate(artX + artW * 0.24, artY + artH * 0.655);
+  ctx.rotate((5 * Math.PI) / 180);
+  ctx.fillStyle = pal.artMoon;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, artW * 0.128, artW * 0.172, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'low-power' });
-    if (!gl) return;
+  // Bold foreground coral planet circle
+  ctx.fillStyle = opts.variant === 'obsidian' && opts.spaceHex ? opts.spaceHex : pal.artPlanet;
+  ctx.beginPath();
+  ctx.arc(artX + artW * 0.70, artY + artH * 0.685, artW * 0.375, 0, Math.PI * 2);
+  ctx.fill();
 
-    const compile = (type: number, src: string) => {
-      const sh = gl.createShader(type);
-      if (!sh) return null;
-      gl.shaderSource(sh, src);
-      gl.compileShader(sh);
-      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-        gl.deleteShader(sh);
-        return null;
-      }
-      return sh;
-    };
+  ctx.restore();
 
-    const vs = compile(gl.VERTEX_SHADER, VERT_SRC);
-    const fs = compile(gl.FRAGMENT_SHADER, FRAG_SRC);
-    if (!vs || !fs) return;
-    const prog = gl.createProgram();
-    if (!prog) return;
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+  // Bold Display Member Name
+  ctx.fillStyle = pal.ink;
+  ctx.textBaseline = 'alphabetic';
+  let nameSize = 114;
+  ctx.font = `900 ${nameSize}px "Inter", "Segoe UI", system-ui, sans-serif`;
+  while (ctx.measureText(opts.name).width > artW && nameSize > 62) {
+    nameSize -= 6;
+    ctx.font = `900 ${nameSize}px "Inter", "Segoe UI", system-ui, sans-serif`;
+  }
+  const nameY = artY + artH + 148;
+  ctx.fillText(opts.name, pad, nameY);
 
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  // Monospace Role Epithet Subtitle
+  ctx.font = `600 44px ui-monospace, "Cascadia Mono", Consolas, monospace`;
+  ctx.fillText(opts.subtitle, pad, nameY + 66);
 
-    const aPos = gl.getAttribLocation(prog, 'aPos');
-    const uTilt = gl.getUniformLocation(prog, 'uTilt');
-    const uTime = gl.getUniformLocation(prog, 'uTime');
-    const uDark = gl.getUniformLocation(prog, 'uDarkMode');
+  // Tilted Circular Rubber Stamp Seal ("EARLY '26")
+  const stampR = 92;
+  const stampCx = pad + stampR + 4;
+  const stampCy = nameY + 190;
+  ctx.save();
+  ctx.translate(stampCx, stampCy);
+  ctx.rotate((-11 * Math.PI) / 180);
 
-    let raf = 0;
-    let curX = 0;
-    let curY = 0;
-    const start = performance.now();
-    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 6.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, stampR, 0, Math.PI * 2);
+  ctx.stroke();
 
-    const syncSize = () => {
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const w = Math.max(180, Math.round(canvas.clientWidth * dpr));
-      const h = Math.max(260, Math.round(canvas.clientHeight * dpr));
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
-      }
-      gl.viewport(0, 0, canvas.width, canvas.height);
-    };
+  ctx.lineWidth = 4;
+  ctx.setLineDash([10, 8]);
+  ctx.beginPath();
+  ctx.arc(0, 0, stampR - 14, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
 
-    const draw = (now: number) => {
-      syncSize();
-      curX += (tiltRef.current.nx - curX) * 0.16;
-      curY += (tiltRef.current.ny - curY) * 0.16;
+  ctx.fillStyle = pal.ink;
+  ctx.textAlign = 'center';
+  ctx.font = `800 26px "Inter", "Segoe UI", system-ui, sans-serif`;
+  ctx.fillText('EARLY', 0, -18);
+  ctx.font = `900 62px "Inter", "Segoe UI", system-ui, sans-serif`;
+  ctx.fillText("'26", 0, 44);
+  ctx.restore();
 
-      gl.useProgram(prog);
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-      gl.enableVertexAttribArray(aPos);
-      gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
-      gl.uniform2f(uTilt, curX, curY);
-      gl.uniform1f(uTime, reduceMotion ? 0.4 : (now - start) / 1000);
-      gl.uniform1f(uDark, darkRef.current ? 1.0 : 0.0);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  // Bottom-Left 3-Part Passport Ticket Pill ([CODE | //// | DATE])
+  const footerBottom = H - pad;
+  const pillH = 74;
+  const pillY = footerBottom - pillH;
+  const codeW = 148;
+  const hatchW = 54;
+  ctx.font = `700 32px "Inter", "Segoe UI", system-ui, sans-serif`;
+  const dateW = Math.max(255, Math.ceil(ctx.measureText(opts.dateStr).width) + 56);
+  const pillW = codeW + hatchW + dateW;
 
-      if (!reduceMotion) {
-        raf = requestAnimationFrame(draw);
-      }
-    };
+  ctx.save();
+  drawRoundedRectPath(ctx, pad, pillY, pillW, pillH, 18);
+  ctx.clip();
 
-    raf = requestAnimationFrame(draw);
-    return () => {
-      cancelAnimationFrame(raf);
-      gl.deleteBuffer(buf);
-      gl.deleteProgram(prog);
-      gl.deleteShader(vs);
-      gl.deleteShader(fs);
-    };
-  }, [tiltRef]);
+  // Hatched diagonal stripe middle compartment
+  const hx = pad + codeW;
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  for (let offset = -pillH; offset < hatchW + pillH; offset += 12) {
+    ctx.moveTo(hx + offset, pillY + pillH);
+    ctx.lineTo(hx + offset + pillH, pillY);
+  }
+  ctx.stroke();
 
-  return <canvas ref={canvasRef} className="idc-holo-webgl" aria-hidden="true" />;
+  // Compartment dividers
+  ctx.fillStyle = pal.paper;
+  ctx.fillRect(pad, pillY, codeW, pillH);
+  ctx.fillRect(hx + hatchW, pillY, dateW, pillH);
+
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(hx, pillY);
+  ctx.lineTo(hx, pillY + pillH);
+  ctx.moveTo(hx + hatchW, pillY);
+  ctx.lineTo(hx + hatchW, pillY + pillH);
+  ctx.stroke();
+  ctx.restore();
+
+  // Pill outer border
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 4.5;
+  drawRoundedRectPath(ctx, pad, pillY, pillW, pillH, 18);
+  ctx.stroke();
+
+  // Ticket text
+  ctx.fillStyle = pal.ink;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `800 32px "Inter", "Segoe UI", system-ui, sans-serif`;
+  ctx.fillText(opts.code, pad + codeW / 2, pillY + pillH / 2 + 2);
+  ctx.font = `700 32px "Inter", "Segoe UI", system-ui, sans-serif`;
+  ctx.fillText(opts.dateStr, hx + hatchW + dateW / 2, pillY + pillH / 2 + 2);
+
+  // Bottom-Right Editorial Serif Mark ("OPEN / SOURCE")
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = `600 44px Georgia, "Times New Roman", serif`;
+  ctx.fillText('OPEN', W - pad, footerBottom - 54);
+  ctx.fillText('SOURCE', W - pad, footerBottom - 4);
+
+  // Subtle card border hairline
+  ctx.strokeStyle = pal.border;
+  ctx.lineWidth = 4;
+  drawRoundedRectPath(ctx, 2, 2, W - 4, H - 4, 54);
+  ctx.stroke();
+  ctx.restore();
+
+  return canvas;
 }
 
 export function BrexMemberIdCard({
@@ -196,34 +302,31 @@ export function BrexMemberIdCard({
   role,
   spaceName = 'Personal',
   spaceHex = '#6366f1',
-  memberIdNumber = '020037',
+  memberIdNumber = '020040',
   preview = false,
   compact = false,
   shieldEnabled = true,
   aiEnabled = true,
 }: BrexMemberIdCardProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
-  const tiltRef = useRef({ nx: 0, ny: 0 });
   const [flipped, setFlipped] = useState(false);
-  const [variant, setVariant] = useState<'chrome' | 'obsidian'>('chrome');
+  const [variant, setVariant] = useState<CardVariant>('editorial');
+  const [shareState, setShareState] = useState<'idle' | 'copied' | 'saved'>('idle');
   const [tilt, setTilt] = useState({ rx: 0, ry: 0, gx: -100, ga: 0 });
 
   const cleanName = firstName.trim() || 'Explorer';
   const cleanAge = age.trim() ? `${age.trim()} yrs` : '—';
-  const cleanRole = role.trim() || 'Designer';
+  const cleanRole = role.trim() || 'Tabkeeper';
+  const subtitle = age.trim() ? `${cleanRole} · ${cleanAge}` : `Zesty ${cleanRole}`;
   const handle =
     cleanName
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '')
       .slice(0, 14) || 'explorer';
-  const serial = `BS-${(memberIdNumber || '020037').padStart(6, '0')}`;
-  const initials =
-    cleanName
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((w) => w[0]?.toUpperCase() || '')
-      .join('') || 'B';
+  const code = deriveThreeLetterCode(cleanName);
+  const mintedDate = useMemo(() => formatMintedDate(), []);
+  const serial = `BS-${(memberIdNumber || '020040').padStart(6, '0')}`;
+  const pal = PALETTES[variant];
 
   const handleMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = wrapRef.current;
@@ -234,29 +337,73 @@ export function BrexMemberIdCard({
     const py = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
     const nx = (px - 0.5) * 2;
     const ny = (py - 0.5) * 2;
-    tiltRef.current = { nx, ny };
     setTilt({
-      rx: Number((-ny * 13).toFixed(2)),
-      ry: Number((nx * 15).toFixed(2)),
+      rx: Number((-ny * 11).toFixed(2)),
+      ry: Number((nx * 13).toFixed(2)),
       gx: Number((-100 + px * 200).toFixed(1)),
-      ga: 0.85,
+      ga: 0.48,
     });
   };
 
   const resetTilt = () => {
-    tiltRef.current = { nx: 0, ny: 0 };
     setTilt({ rx: 0, ry: 0, gx: -100, ga: 0 });
+  };
+
+  const handleShareOrExport = async (mode: 'share' | 'download') => {
+    const canvas = renderEditorialIdCardPng({
+      name: cleanName,
+      subtitle,
+      code,
+      dateStr: mintedDate,
+      variant,
+      spaceHex,
+    });
+
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) return;
+
+    const fileName = `BrexSearch-ID-${handle}.png`;
+    if (mode === 'share') {
+      // Try copying crisp PNG directly to clipboard first, plus trigger Web Share if supported
+      try {
+        if (navigator.clipboard && 'ClipboardItem' in window) {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+          setShareState('copied');
+          setTimeout(() => setShareState('idle'), 2200);
+          return;
+        }
+      } catch {
+        // Fallback to download below
+      }
+    }
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    setShareState('saved');
+    setTimeout(() => setShareState('idle'), 2200);
   };
 
   const cardStyle = {
     transform: `rotateX(${tilt.rx}deg) rotateY(${flipped ? 180 + tilt.ry : tilt.ry}deg)`,
     '--idc-glare-x': `${tilt.gx}%`,
     '--idc-glare-a': String(tilt.ga),
+    '--idc-paper': pal.paper,
+    '--idc-ink': pal.ink,
+    '--idc-ink-muted': pal.inkMuted,
+    '--idc-border': pal.border,
     '--space-accent': spaceHex,
   } as React.CSSProperties;
 
+  const planetFill = variant === 'obsidian' && spaceHex ? spaceHex : pal.artPlanet;
+
   return (
-    <div className={`idc-stage ${compact ? 'is-compact' : ''}`}>
+    <div className={`idc-stage ${compact ? 'is-compact' : ''}`} data-card-design="editorial-poster">
       <div
         ref={wrapRef}
         className={`idc-wrap idc-theme-${variant}`}
@@ -282,87 +429,72 @@ export function BrexMemberIdCard({
             }
           }}
         >
-          {/* FRONT FACE — Vertical Brushed HoloSpot Work ID */}
+          {/* FRONT FACE — Editorial Poster Passport Member Card */}
           <div className="idc-face idc-face-front">
-            <div className="idc-face-clip">
-              <HoloFoilCanvas tiltRef={tiltRef} dark={variant === 'obsidian'} />
-
-              <div className="idc-v-top">
-                <span>IDENTITY CARD</span>
-                <span>{preview ? 'DRAFT · V1.0.39' : 'V1.0.39'}</span>
-              </div>
-
-              {/* Biomorphic Metaball Bridge + Circular Avatar Portrait */}
-              <div className="idc-v-hero">
-                <svg className="idc-metaball-svg" viewBox="0 0 260 72" aria-hidden="true">
-                  <path
-                    d="M16 36c0-10 14-18 28-14 14 4 20 8 36 0s28-16 50-16 34 12 50 16 22-4 36 0c14 4 28 4 28 14s-14 16-28 13-22-4-36 1-28 16-50 16-34-12-50-16-22 3-36-1S16 46 16 36Z"
-                    fill="currentColor"
+            <div className="idc-face-clip idc-editorial-clip">
+              {/* Top Square Geometric Orbital Artwork Window */}
+              <div className="idc-ed-art">
+                <svg
+                  className="idc-ed-art-svg"
+                  viewBox="0 0 360 338"
+                  preserveAspectRatio="xMidYMid slice"
+                  aria-hidden="true"
+                >
+                  <defs>
+                    <linearGradient id={`ed-bg-${variant}-${serial}`} x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor={pal.artGradA} />
+                      <stop offset="100%" stopColor={pal.artGradB} />
+                    </linearGradient>
+                  </defs>
+                  <rect width="360" height="338" fill={`url(#ed-bg-${variant}-${serial})`} />
+                  <circle cx="256" cy="236" r="218" fill={pal.artArc} />
+                  <ellipse
+                    cx="198"
+                    cy="76"
+                    rx="59"
+                    ry="47"
+                    transform="rotate(-26 198 76)"
+                    fill={pal.artMoon}
                   />
-                </svg>
-                <div className="idc-v-avatar">
-                  <svg className="idc-emblem-svg" viewBox="0 0 64 64" aria-hidden="true">
-                    <circle cx="32" cy="23" r="10.5" fill="currentColor" />
-                    <path
-                      d="M13 54c2-11 9.5-17 19-17s17 6 19 17"
-                      fill="currentColor"
-                    />
-                  </svg>
-                  <span className="idc-avatar-monogram">{initials}</span>
-                </div>
-              </div>
-
-              {/* Centered Member Name */}
-              <div className="idc-front-text">
-                <h3 className="idc-v-name">{cleanName}</h3>
-
-                {/* Etched Hairline Divider Table (Role | Age | Pass) */}
-                <dl className="idc-v-table">
-                  <div className="idc-v-row">
-                    <dt>Role</dt>
-                    <span className="idc-v-sep" aria-hidden="true" />
-                    <dd>{cleanRole}</dd>
-                  </div>
-                  <div className="idc-v-row">
-                    <dt>Age</dt>
-                    <span className="idc-v-sep" aria-hidden="true" />
-                    <dd>{cleanAge}</dd>
-                  </div>
-                  <div className="idc-v-row">
-                    <dt>Space</dt>
-                    <span className="idc-v-sep" aria-hidden="true" />
-                    <dd style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: 5 }}>
-                      <span
-                        className="idc-space-dot"
-                        style={{ background: spaceHex || '#6366f1' }}
-                      />
-                      {spaceName}
-                    </dd>
-                  </div>
-                </dl>
-              </div>
-
-              {/* Bottom Lattice Metaball Wave + Etched Stamp */}
-              <div className="idc-v-lattice">
-                <svg className="idc-metaball-svg" viewBox="0 0 260 58" aria-hidden="true">
-                  <path
-                    d="M12 22c14-11 32-10 46 2s26 4 40-5 32-8 46 4 28 3 44-5 34-6 46 6 8 24-6 26-26-7-42 1-30 9-44-2-28-4-42 5-32 7-46-4-32-3-42-26Z"
-                    fill="currentColor"
+                  <ellipse
+                    cx="86"
+                    cy="222"
+                    rx="46"
+                    ry="61"
+                    transform="rotate(5 86 222)"
+                    fill={pal.artMoon}
                   />
+                  <circle cx="252" cy="232" r="135" fill={planetFill} />
                 </svg>
               </div>
 
-              <div className="idc-v-bottom">
-                <div>
-                  <div>BREXSEARCH</div>
-                  <div className="idc-v-sub">CHROMIUM 158</div>
-                </div>
-                <div style={{ textAlign: 'right' }}>
-                  <div>{preview ? 'DRAFT PASS' : 'SYNCED'}</div>
-                  <div className="idc-v-sub">{serial}</div>
+              {/* Bold Editorial Typography + Circular Stamp */}
+              <div className="idc-front-text idc-ed-body">
+                <h3 className="idc-ed-name">{cleanName}</h3>
+                <div className="idc-ed-role">{subtitle}</div>
+
+                <div className="idc-ed-stamp" aria-hidden="true">
+                  <div className="idc-ed-stamp-inner">
+                    <span className="idc-ed-stamp-top">EARLY</span>
+                    <span className="idc-ed-stamp-yr">&apos;26</span>
+                  </div>
                 </div>
               </div>
 
+              {/* Bottom Ticket Pill + Open Source Mark */}
+              <div className="idc-ed-footer">
+                <div className="idc-ed-ticket" title={`Space: ${spaceName} · ${serial}`}>
+                  <span className="idc-ed-code">{code}</span>
+                  <span className="idc-ed-hatch" aria-hidden="true" />
+                  <span className="idc-ed-date">{mintedDate}</span>
+                </div>
+                <div className="idc-ed-brand">
+                  <span>OPEN</span>
+                  <span>SOURCE</span>
+                </div>
+              </div>
+
+              {/* Subtle Aceternity Paper Sheen Glare */}
               <div className="idc-glare-wrap" aria-hidden="true">
                 <div className="idc-glare" />
               </div>
@@ -370,46 +502,59 @@ export function BrexMemberIdCard({
             </div>
           </div>
 
-          {/* BACK FACE */}
+          {/* BACK FACE — Matching Editorial Passport Details */}
           <div className="idc-face idc-face-back">
-            <div className="idc-face-clip">
-              <HoloFoilCanvas tiltRef={tiltRef} dark={variant === 'obsidian'} />
-
-              <div className="idc-v-top">
-                <span className="idc-pass">PASS</span>
-                <span className="idc-number">#{memberIdNumber || '020037'}</span>
+            <div className="idc-face-clip idc-editorial-clip idc-ed-back">
+              <div className="idc-ed-back-top">
+                <span className="idc-ed-pass-pill">MEMBER PASS</span>
+                <span className="idc-ed-serial">#{memberIdNumber || '020040'}</span>
               </div>
 
-              <div className="idc-v-handle-block">
+              <div className="idc-ed-handle-block">
                 <span className="idc-handle">@{handle}</span>
-                <div className="idc-back-strip" aria-hidden="true">
-                  <div className="idc-mag-gloss" />
-                </div>
+                <div className="idc-ed-stripe-band" aria-hidden="true" />
               </div>
 
-              <div className="idc-v-back-grid">
-                <div className="idc-dot-matrix" aria-hidden="true">
-                  {Array.from({ length: 24 }).map((_, idx) => (
-                    <span
-                      key={idx}
-                      className={`idc-matrix-cell ${(idx + cleanName.length) % 3 === 0 ? 'is-on' : ''}`}
-                    />
-                  ))}
+              <dl className="idc-ed-table">
+                <div className="idc-ed-row">
+                  <dt>Name</dt>
+                  <dd>{cleanName}</dd>
                 </div>
-                <div className="idc-stamps-col">
-                  <span className="idc-stamp">ROLE: {cleanRole.toUpperCase()}</span>
-                  <span className="idc-stamp">SHIELD: {shieldEnabled ? 'ACTIVE' : 'PAUSED'}</span>
-                  <span className="idc-stamp">AI: {aiEnabled ? 'ENABLED' : 'OFF'}</span>
+                <div className="idc-ed-row">
+                  <dt>Role</dt>
+                  <dd>{cleanRole}</dd>
                 </div>
-              </div>
+                <div className="idc-ed-row">
+                  <dt>Age</dt>
+                  <dd>{cleanAge}</dd>
+                </div>
+                <div className="idc-ed-row">
+                  <dt>Space</dt>
+                  <dd style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <span className="idc-space-dot" style={{ background: spaceHex || '#DF3B24' }} />
+                    {spaceName}
+                  </dd>
+                </div>
+                <div className="idc-ed-row">
+                  <dt>Shield</dt>
+                  <dd>{shieldEnabled ? 'ACTIVE' : 'PAUSED'}</dd>
+                </div>
+                <div className="idc-ed-row">
+                  <dt>AI Sidecar</dt>
+                  <dd>{aiEnabled ? 'READY' : 'OFF'}</dd>
+                </div>
+              </dl>
 
-              <div className="idc-v-back-foot">
+              <div className="idc-ed-back-foot">
                 <div className="idc-barcode" aria-hidden="true">
                   {[3, 1, 2, 1, 3, 2, 1, 1, 2, 3, 1, 2, 1, 2, 1, 3, 2, 1].map((w, i) => (
-                    <span key={i} style={{ width: w * 1.6 }} />
+                    <span key={i} style={{ width: w * 1.5 }} />
                   ))}
                 </div>
-                <span className="idc-v-sub">BREXSEARCH v1.0.39 · VERIFIED</span>
+                <div className="idc-ed-back-meta">
+                  <span>{preview ? 'DRAFT · V1.0.40' : 'BREXSEARCH v1.0.40'}</span>
+                  <span>{serial}</span>
+                </div>
               </div>
 
               <div className="idc-glare-wrap" aria-hidden="true">
@@ -429,20 +574,59 @@ export function BrexMemberIdCard({
         >
           <RefreshCw size={12} /> Flip ID
         </button>
+        <button
+          type="button"
+          className="btn btn-sm idc-share-btn"
+          title="Copy editorial ID card PNG to clipboard"
+          onClick={() => void handleShareOrExport('share')}
+        >
+          {shareState === 'copied' ? (
+            <>
+              <Check size={12} /> Copied PNG
+            </>
+          ) : (
+            <>
+              <Share2 size={12} /> Share Card
+            </>
+          )}
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm idc-download-btn"
+          title="Download 1080×1600 editorial ID card PNG"
+          onClick={() => void handleShareOrExport('download')}
+        >
+          {shareState === 'saved' ? (
+            <>
+              <Check size={12} /> Saved
+            </>
+          ) : (
+            <>
+              <Download size={12} /> PNG
+            </>
+          )}
+        </button>
         <div className="idc-finish-pills" role="group" aria-label="ID Card Finish">
           <button
             type="button"
-            className={`idc-finish-pill ${variant === 'chrome' ? 'is-active' : ''}`}
-            onClick={() => setVariant('chrome')}
+            className={`idc-finish-pill ${variant === 'editorial' ? 'is-active' : ''}`}
+            onClick={() => setVariant('editorial')}
           >
-            Holo Chrome
+            Editorial
           </button>
           <button
             type="button"
             className={`idc-finish-pill ${variant === 'obsidian' ? 'is-active' : ''}`}
             onClick={() => setVariant('obsidian')}
           >
-            Holo Dark
+            Obsidian
+          </button>
+          <button
+            type="button"
+            className={`idc-finish-pill ${variant === 'cobalt' ? 'is-active' : ''}`}
+            onClick={() => setVariant('cobalt')}
+          >
+            Cobalt
           </button>
         </div>
       </div>

@@ -4,24 +4,15 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
-import android.graphics.Color as AndroidColor
+import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path as AndroidPath
 import android.graphics.RectF
-import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.graphics.Typeface
-import android.os.Build
-import androidx.annotation.RequiresApi
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,6 +24,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,18 +51,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -79,132 +76,81 @@ import com.brexther.brexsearch.core.OkLabColor
 import com.brexther.brexsearch.model.MemberIdentity
 import java.io.File
 import java.io.FileOutputStream
-import kotlin.math.cos
-import kotlin.math.sin
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-private const val HOLO_AGSL = """
-uniform float2 uRes;
-uniform float2 uTilt;
-uniform float uTime;
-uniform float uDarkMode;
+private data class EditorialPalette(
+    val id: String,
+    val label: String,
+    val paper: Color,
+    val ink: Color,
+    val inkMuted: Color,
+    val artGradA: Color,
+    val artGradB: Color,
+    val artArc: Color,
+    val artMoon: Color,
+    val artPlanet: Color,
+    val border: Color,
+)
 
-float hash12(float2 p) {
-    float3 p3 = fract(float3(p.xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
+private val EDITORIAL_CORAL = EditorialPalette(
+    id = "editorial",
+    label = "Editorial",
+    paper = Color(0xFFFFFBE8),
+    ink = Color(0xFFDF3B24),
+    inkMuted = Color(0xB8DF3B24),
+    artGradA = Color(0xFFF6BE9E),
+    artGradB = Color(0xFFEB785C),
+    artArc = Color(0xFFFBDAC9),
+    artMoon = Color(0xFFFFF6E6),
+    artPlanet = Color(0xFFE86344),
+    border = Color(0x38DF3B24),
+)
+
+private val EDITORIAL_OBSIDIAN = EditorialPalette(
+    id = "obsidian",
+    label = "Obsidian",
+    paper = Color(0xFF0C0C0F),
+    ink = Color(0xFFFAFAFA),
+    inkMuted = Color(0xB0FAFAFA),
+    artGradA = Color(0xFF27272A),
+    artGradB = Color(0xFF18181B),
+    artArc = Color(0xFF3F3F46),
+    artMoon = Color(0xFFF4F4F5),
+    artPlanet = Color(0xFFF43F5E),
+    border = Color(0x30FFFFFF),
+)
+
+private val EDITORIAL_COBALT = EditorialPalette(
+    id = "cobalt",
+    label = "Cobalt",
+    paper = Color(0xFFF7F8FC),
+    ink = Color(0xFF1D4ED8),
+    inkMuted = Color(0xB81D4ED8),
+    artGradA = Color(0xFFBFDBFE),
+    artGradB = Color(0xFF3B82F6),
+    artArc = Color(0xFFDBEAFE),
+    artMoon = Color(0xFFF8FAFC),
+    artPlanet = Color(0xFF2563EB),
+    border = Color(0x381D4ED8),
+)
+
+private fun resolvePalette(variant: String): EditorialPalette = when (variant.lowercase()) {
+    "obsidian" -> EDITORIAL_OBSIDIAN
+    "cobalt" -> EDITORIAL_COBALT
+    else -> EDITORIAL_CORAL
 }
 
-half3 spectral(float t) {
-    float x = fract(t);
-    half3 c = clamp(half3(
-        abs(x * 6.0 - 3.0) - 1.0,
-        2.0 - abs(x * 6.0 - 2.0),
-        2.0 - abs(x * 6.0 - 4.0)
-    ), 0.0, 1.0);
-    return pow(c, half3(0.85));
+private fun deriveThreeLetterCode(name: String): String {
+    val letters = name.filter { it.isLetter() }.uppercase(Locale.US)
+    if (letters.isEmpty()) return "BRX"
+    if (letters.length <= 3) return letters.padEnd(3, 'X')
+    return "${letters.first()}${letters[letters.length / 2]}${letters.last()}"
 }
 
-half4 main(float2 fragCoord) {
-    float2 uv = fragCoord / max(uRes, float2(1.0));
-    float2 p = uv - 0.5;
-    p.x *= 0.66;
-
-    float2 tilt = uTilt + float2(sin(uTime * 0.9) * 0.14, cos(uTime * 0.7) * 0.10);
-    float radialSpread = sqrt(p.x * p.x + p.y * p.y * 0.22 + 0.015);
-    float pinch = p.x / (abs(p.y) + 0.16);
-    float angle = atan(p.y + 0.0001, p.x * 1.35 + 0.00002);
-
-    float fineBrush = (hash12(float2(floor(uv.y * 560.0), floor(uv.x * 20.0))) - 0.5) * 0.07;
-    float2 lightDir = normalize(float2(0.42 + tilt.x * 1.25, -0.52 + tilt.y * 1.15));
-    float sweep = exp(-pow(dot(p, lightDir) * 3.0 - tilt.x * 0.65, 2.0));
-
-    float lambda = angle / 6.2831853 + pinch * 0.065 + dot(p, tilt * 1.05) + radialSpread * 0.12 + fineBrush * 0.4;
-    half3 foil = spectral(lambda) * 0.65 + spectral(lambda + 0.07) * 0.35;
-
-    float hourglass = exp(-abs(p.x) / (abs(p.y) * 0.85 + 0.12));
-    float coneMask = clamp(0.20 + 0.75 * hourglass + sweep * 0.45, 0.0, 1.15);
-
-    half3 chromeBase = half3(0.46, 0.48, 0.52) + half3(fineBrush) + half3(sweep * 0.16);
-    half3 darkBase = half3(0.065, 0.072, 0.09) + half3(fineBrush * 0.35) + half3(sweep * 0.12);
-    half3 base = mix(chromeBase, darkBase, half(uDarkMode));
-
-    float strength = mix(0.54, 0.46, uDarkMode) * coneMask * (0.40 + 0.60 * sweep + length(tilt) * 0.30);
-    half3 col = mix(base, base * 0.45 + foil * mix(0.75, 0.92, uDarkMode), half(clamp(strength, 0.0, 0.76)));
-    col += half3(0.92, 0.96, 1.0) * half(sweep * mix(0.14, 0.12, uDarkMode));
-    return half4(clamp(col, half3(0.0), half3(0.92)), 1.0);
-}
-"""
-
-@Composable
-private fun HoloFoilBackdrop(
-    isDarkVariant: Boolean,
-    tiltX: Float,
-    tiltY: Float,
-    modifier: Modifier = Modifier,
-) {
-    val infinite = rememberInfiniteTransition(label = "holo")
-    val phase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 6.283185f,
-        animationSpec = infiniteRepeatable(tween(6500, easing = LinearEasing), RepeatMode.Restart),
-        label = "phase",
-    )
-
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        HoloAgslCanvas(isDarkVariant, tiltX, tiltY, phase, modifier)
-    } else {
-        Canvas(modifier = modifier) {
-            val baseColors = if (isDarkVariant) {
-                listOf(Color(0xFF0D0F16), Color(0xFF1A1F2E), Color(0xFF0B0D12))
-            } else {
-                listOf(Color(0xFF7B818E), Color(0xFF9CA3B2), Color(0xFF696F7C))
-            }
-            drawRect(
-                brush = Brush.linearGradient(
-                    colors = baseColors,
-                    start = Offset(0f, 0f),
-                    end = Offset(size.width, size.height),
-                )
-            )
-            val cx = size.width * (0.5f + tiltX * 0.25f + sin(phase) * 0.08f)
-            val cy = size.height * (0.5f + tiltY * 0.22f + cos(phase) * 0.06f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0x66A5F3FC),
-                        Color(0x44F0ABFC),
-                        Color(0x33FDE047),
-                        Color.Transparent,
-                    ),
-                    center = Offset(cx, cy),
-                    radius = size.maxDimension * 0.72f,
-                ),
-                radius = size.maxDimension * 0.72f,
-                center = Offset(cx, cy),
-            )
-        }
-    }
-}
-
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-@Composable
-private fun HoloAgslCanvas(
-    isDarkVariant: Boolean,
-    tiltX: Float,
-    tiltY: Float,
-    phase: Float,
-    modifier: Modifier,
-) {
-    val shader = remember { RuntimeShader(HOLO_AGSL) }
-    val brush = remember(shader) { ShaderBrush(shader) }
-    Canvas(modifier = modifier) {
-        shader.setFloatUniform("uRes", size.width, size.height)
-        shader.setFloatUniform("uTilt", tiltX, tiltY)
-        shader.setFloatUniform("uTime", phase)
-        shader.setFloatUniform("uDarkMode", if (isDarkVariant) 1f else 0f)
-        drawRect(brush = brush)
-    }
-}
+private fun formatMintedDate(): String =
+    SimpleDateFormat("MMM dd, yyyy", Locale.US).format(Date())
 
 @Composable
 fun BrexMemberIdCard(
@@ -222,7 +168,12 @@ fun BrexMemberIdCard(
     val density = LocalDensity.current.density
     var flipped by remember { mutableStateOf(false) }
     var variant by remember(identity.cardVariant) {
-        mutableStateOf(identity.cardVariant.ifBlank { "chrome" })
+        val norm = when (identity.cardVariant.lowercase()) {
+            "obsidian" -> "obsidian"
+            "cobalt" -> "cobalt"
+            else -> "editorial"
+        }
+        mutableStateOf(norm)
     }
     var dragTiltX by remember { mutableStateOf(0f) }
     var dragTiltY by remember { mutableStateOf(0f) }
@@ -237,19 +188,17 @@ fun BrexMemberIdCard(
 
     val cleanName = identity.firstName.trim().ifBlank { "Explorer" }
     val cleanAge = identity.age.trim().takeIf { it.isNotEmpty() }?.let { "$it yrs" } ?: "—"
-    val cleanRole = identity.role.trim().ifBlank { "Creator" }
-    val handle = cleanName.lowercase().replace(Regex("[^a-z0-9]+"), "").take(14).ifBlank { "explorer" }
-    val num = identity.memberIdNumber.ifBlank { "020037" }.padStart(6, '0')
+    val cleanRole = identity.role.trim().ifBlank { "Tabkeeper" }
+    val subtitle = if (identity.age.trim().isNotEmpty()) "$cleanRole · $cleanAge" else "Zesty $cleanRole"
+    val handle = cleanName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "").take(14).ifBlank { "explorer" }
+    val code = deriveThreeLetterCode(cleanName)
+    val mintedDate = remember { formatMintedDate() }
+    val num = identity.memberIdNumber.ifBlank { "020040" }.padStart(6, '0')
     val serial = "BS-$num"
-    val initials = cleanName.split(Regex("\\s+")).filter { it.isNotBlank() }.take(2)
-        .joinToString("") { it.first().uppercaseChar().toString() }.ifBlank { "B" }
 
-    val isDarkVariant = variant == "obsidian"
-    val inkPrimary = if (isDarkVariant) Color(0xFFF8FAFC) else Color(0xFFFFFFFF)
-    val inkMuted = if (isDarkVariant) Color(0xB8CBD5E1) else Color(0xCCFFFFFF)
-    val hairline = if (isDarkVariant) Color(0x3894A3B8) else Color(0x45FFFFFF)
+    val pal = resolvePalette(variant)
     val spaceDotColor = Color(OkLabColor.parseArgb(spaceHex))
-
+    val planetColor = if (pal.id == "obsidian") spaceDotColor else pal.artPlanet
     val cardHeight = cardWidth * 1.48f
 
     Column(
@@ -272,296 +221,438 @@ fun BrexMemberIdCard(
                     )
                 }
                 .graphicsLayer {
-                    rotationX = animTiltX * 14f
-                    rotationY = flipRot + animTiltY * 16f
+                    rotationX = animTiltX * 12f
+                    rotationY = flipRot + animTiltY * 14f
                     cameraDistance = 14f * density
                 }
-                .clip(RoundedCornerShape(22.dp))
-                .border(1.2.dp, hairline, RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(20.dp))
+                .background(pal.paper)
+                .border(1.2.dp, pal.border, RoundedCornerShape(20.dp))
                 .clickable { flipped = !flipped },
         ) {
-            HoloFoilBackdrop(
-                isDarkVariant = isDarkVariant,
-                tiltX = animTiltY,
-                tiltY = animTiltX,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            // Back side needs horizontal flip correction once rotationY > 90
             val showingBack = flipRot > 90f
             if (!showingBack) {
-                // FRONT FACE
+                // FRONT FACE — Editorial Poster Passport Card
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .padding(horizontal = 18.dp, vertical = 17.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("IDENTITY CARD", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp, color = inkMuted)
-                        Text(if (preview) "DRAFT · V1.0.39" else "V1.0.39", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = inkMuted)
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-
-                    // Metaball silhouette badge + Monogram circular seal
+                    // Top Geometric Orbital Artwork Window
                     Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.size(84.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f / 0.93f)
+                            .clip(RoundedCornerShape(7.dp)),
                     ) {
-                        Canvas(modifier = Modifier.size(width = 160.dp, height = 46.dp)) {
-                            val p = Path().apply {
-                                moveTo(0f, size.height * 0.5f)
-                                cubicTo(size.width * 0.2f, 0f, size.width * 0.35f, size.height, size.width * 0.5f, size.height * 0.5f)
-                                cubicTo(size.width * 0.65f, 0f, size.width * 0.8f, size.height, size.width, size.height * 0.5f)
-                                cubicTo(size.width * 0.8f, size.height * 0.9f, size.width * 0.65f, size.height * 0.1f, size.width * 0.5f, size.height * 0.5f)
-                                close()
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawRect(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(pal.artGradA, pal.artGradB),
+                                    start = Offset.Zero,
+                                    end = Offset(size.width, size.height),
+                                ),
+                            )
+                            // Sweeping pale apricot crescent disc
+                            drawCircle(
+                                color = pal.artArc,
+                                radius = size.width * 0.605f,
+                                center = Offset(size.width * 0.71f, size.height * 0.70f),
+                            )
+                            // Upper soft cream oval moon
+                            rotate(degrees = -26f, pivot = Offset(size.width * 0.55f, size.height * 0.225f)) {
+                                drawOval(
+                                    color = pal.artMoon,
+                                    topLeft = Offset(
+                                        size.width * 0.55f - size.width * 0.165f,
+                                        size.height * 0.225f - size.width * 0.132f,
+                                    ),
+                                    size = Size(size.width * 0.33f, size.width * 0.264f),
+                                )
                             }
-                            drawPath(p, color = Color(0x28FFFFFF), style = Fill)
-                        }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(68.dp)
-                                .clip(CircleShape)
-                                .background(Color(0x2E0B1020))
-                                .border(1.5.dp, Color(0x70FFFFFF), CircleShape),
-                        ) {
-                            Text(
-                                text = initials,
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = inkPrimary,
+                            // Lower-left vertical oval moon
+                            rotate(degrees = 5f, pivot = Offset(size.width * 0.24f, size.height * 0.655f)) {
+                                drawOval(
+                                    color = pal.artMoon,
+                                    topLeft = Offset(
+                                        size.width * 0.24f - size.width * 0.128f,
+                                        size.height * 0.655f - size.width * 0.172f,
+                                    ),
+                                    size = Size(size.width * 0.256f, size.width * 0.344f),
+                                )
+                            }
+                            // Foreground coral planet circle
+                            drawCircle(
+                                color = planetColor,
+                                radius = size.width * 0.375f,
+                                center = Offset(size.width * 0.70f, size.height * 0.685f),
                             )
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
-
-                    Text(
-                        text = cleanName,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.4).sp,
-                        color = inkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-
-                    Spacer(Modifier.height(14.dp))
-
-                    // Etched Hairline Table: Role / Age / Space
-                    Surface(
-                        color = Color(0x1E000000),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(0.8.dp, hairline),
-                        modifier = Modifier.fillMaxWidth(),
+                    // Bold Editorial Name + Monospace Role + Circular Rubber Stamp
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(top = 12.dp),
+                        horizontalAlignment = Alignment.Start,
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                            IdMetaRow("Role", cleanRole, inkMuted, inkPrimary)
-                            Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).height(0.7.dp).background(hairline))
-                            IdMetaRow("Age", cleanAge, inkMuted, inkPrimary)
-                            Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).height(0.7.dp).background(hairline))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("Space", fontSize = 11.5.sp, color = inkMuted)
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Box(Modifier.size(8.dp).clip(CircleShape).background(spaceDotColor))
-                                    Text(spaceName, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = inkPrimary)
-                                }
+                        Text(
+                            text = cleanName,
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = (-1.1).sp,
+                            lineHeight = 32.sp,
+                            color = pal.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = subtitle,
+                            fontSize = 12.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            color = pal.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+
+                        Spacer(Modifier.height(7.dp))
+
+                        // Circular Tilted Rubber Stamp Seal ("EARLY '26")
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(54.dp)
+                                .rotate(-11f),
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val r = size.minDimension / 2f
+                                drawCircle(
+                                    color = pal.ink,
+                                    radius = r - 1.5.dp.toPx(),
+                                    style = Stroke(width = 2.dp.toPx()),
+                                )
+                                drawCircle(
+                                    color = pal.ink,
+                                    radius = r - 5.dp.toPx(),
+                                    style = Stroke(
+                                        width = 1.2.dp.toPx(),
+                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f),
+                                    ),
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "EARLY",
+                                    fontSize = 7.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.6.sp,
+                                    lineHeight = 8.sp,
+                                    color = pal.ink,
+                                )
+                                Text(
+                                    text = "'26",
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = (-0.6).sp,
+                                    lineHeight = 16.sp,
+                                    color = pal.ink,
+                                )
                             }
                         }
                     }
 
-                    Spacer(Modifier.weight(1f))
-
+                    // Bottom Footer: 3-Part Hatched Ticket Pill + OPEN SOURCE Serif Mark
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.Bottom,
                     ) {
-                        Column {
-                            Text("BREXSEARCH", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = inkPrimary)
-                            Text("ANDROID SHELL", fontSize = 9.sp, letterSpacing = 1.0.sp, color = inkMuted)
+                        Row(
+                            modifier = Modifier
+                                .height(24.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(pal.paper)
+                                .border(1.4.dp, pal.ink, RoundedCornerShape(6.dp)),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = code,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.4.sp,
+                                color = pal.ink,
+                                modifier = Modifier.padding(horizontal = 7.dp),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(15.dp)
+                                    .fillMaxHeight(),
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    drawLine(
+                                        color = pal.ink,
+                                        start = Offset(0f, 0f),
+                                        end = Offset(0f, size.height),
+                                        strokeWidth = 1.3.dp.toPx(),
+                                    )
+                                    drawLine(
+                                        color = pal.ink,
+                                        start = Offset(size.width, 0f),
+                                        end = Offset(size.width, size.height),
+                                        strokeWidth = 1.3.dp.toPx(),
+                                    )
+                                    var x = -size.height
+                                    while (x < size.width + size.height) {
+                                        drawLine(
+                                            color = pal.ink,
+                                            start = Offset(x, size.height),
+                                            end = Offset(x + size.height, 0f),
+                                            strokeWidth = 1.1.dp.toPx(),
+                                        )
+                                        x += 4.2.dp.toPx()
+                                    }
+                                }
+                            }
+                            Text(
+                                text = mintedDate,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = pal.ink,
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                            )
                         }
+
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(if (preview) "DRAFT PASS" else "VERIFIED", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = inkPrimary)
-                            Text(serial, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, color = inkMuted)
+                            Text(
+                                text = "OPEN",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.SemiBold,
+                                lineHeight = 12.sp,
+                                letterSpacing = 0.4.sp,
+                                color = pal.ink,
+                            )
+                            Text(
+                                text = "SOURCE",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.SemiBold,
+                                lineHeight = 12.sp,
+                                letterSpacing = 0.4.sp,
+                                color = pal.ink,
+                            )
                         }
                     }
                 }
             } else {
-                // BACK FACE (mirrored so text reads cleanly at 180 deg)
+                // BACK FACE — Matching Editorial Passport Sheet
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer { rotationY = 180f }
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    horizontalAlignment = Alignment.Start,
+                        .padding(horizontal = 18.dp, vertical = 17.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("PASS", fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp, color = inkMuted)
-                        Text("#$num", fontSize = 10.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = inkPrimary)
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-
-                    Text("@$handle", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = inkPrimary)
-                    Spacer(Modifier.height(10.dp))
-
-                    // Metallic Mag Strip
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(26.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(Color(0xAA0B0E14), Color(0x88334155), Color(0xAA0B0E14))
-                                )
-                            )
-                            .border(0.7.dp, hairline, RoundedCornerShape(6.dp)),
-                    )
-
-                    Spacer(Modifier.height(18.dp))
-
-                    // Dot matrix + Capability Badges
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            for (r in 0 until 4) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    for (c in 0 until 6) {
-                                        val on = ((r * 6 + c + cleanName.length) % 3) == 0
-                                        Box(
-                                            modifier = Modifier
-                                                .size(7.dp)
-                                                .clip(RoundedCornerShape(2.dp))
-                                                .background(if (on) Color(0xDDFFFFFF) else Color(0x28FFFFFF))
-                                        )
-                                    }
+                        Surface(
+                            color = pal.ink,
+                            contentColor = pal.paper,
+                            shape = RoundedCornerShape(5.dp),
+                        ) {
+                            Text(
+                                "MEMBER PASS",
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.8.sp,
+                                color = pal.paper,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            )
+                        }
+                        Text(
+                            "#$num",
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            color = pal.ink,
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "@$handle",
+                            fontSize = 19.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = pal.ink,
+                        )
+                        // Diagonal hatched vermilion security ribbon
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(18.dp)
+                                .border(1.2.dp, pal.ink, RoundedCornerShape(3.dp)),
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                var x = -size.height
+                                while (x < size.width + size.height) {
+                                    drawLine(
+                                        color = pal.ink,
+                                        start = Offset(x, size.height),
+                                        end = Offset(x + size.height, 0f),
+                                        strokeWidth = 1.2.dp.toPx(),
+                                    )
+                                    x += 6.dp.toPx()
                                 }
                             }
                         }
-
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            StampPill("ROLE: ${cleanRole.uppercase()}", hairline, inkPrimary)
-                            StampPill("SHIELD: ${if (shieldEnabled) "ACTIVE" else "PAUSED"}", hairline, inkPrimary)
-                            StampPill("AI: ${if (aiEnabled) "ENABLED" else "OFF"}", hairline, inkPrimary)
-                        }
                     }
 
-                    Spacer(Modifier.weight(1f))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        IdMetaRow("NAME", cleanName, pal.inkMuted, pal.ink, pal.border)
+                        IdMetaRow("ROLE", cleanRole, pal.inkMuted, pal.ink, pal.border)
+                        IdMetaRow("AGE", cleanAge, pal.inkMuted, pal.ink, pal.border)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("SPACE", fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = pal.inkMuted)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Box(Modifier.size(7.dp).clip(CircleShape).background(spaceDotColor))
+                                Text(spaceName, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = pal.ink)
+                            }
+                        }
+                        IdMetaRow("SHIELD", if (shieldEnabled) "ACTIVE" else "PAUSED", pal.inkMuted, pal.ink, pal.border)
+                        IdMetaRow("AI SIDECAR", if (aiEnabled) "READY" else "OFF", pal.inkMuted, pal.ink, pal.border)
+                    }
 
-                    // Barcode + Footer
-                    Row(
-                        modifier = Modifier.fillMaxWidth().height(26.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-                        verticalAlignment = Alignment.Bottom,
-                    ) {
-                        val widths = listOf(3, 1, 2, 1, 3, 2, 1, 1, 2, 3, 1, 2, 1, 2, 1, 3, 2, 1, 2, 1)
-                        widths.forEach { w ->
-                            Box(
-                                modifier = Modifier
-                                    .width((w * 2.2).dp)
-                                    .height(22.dp)
-                                    .background(Color(0xCCFFFFFF))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(22.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            val widths = listOf(3, 1, 2, 1, 3, 2, 1, 1, 2, 3, 1, 2, 1, 2, 1, 3, 2, 1, 2, 1)
+                            widths.forEach { w ->
+                                Box(
+                                    modifier = Modifier
+                                        .width((w * 2.1).dp)
+                                        .height(20.dp)
+                                        .background(pal.ink),
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                if (preview) "DRAFT · V1.0.40" else "BREXSEARCH v1.0.40",
+                                fontSize = 8.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = pal.inkMuted,
+                            )
+                            Text(
+                                serial,
+                                fontSize = 8.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = pal.inkMuted,
                             )
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "BREXSEARCH v1.0.39 · VERIFIED",
-                        fontSize = 9.sp,
-                        letterSpacing = 1.4.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = inkMuted,
-                    )
                 }
             }
         }
 
         if (showControls) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                // shadcn-style Segmented Finish Switcher
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (!isDarkVariant) Color(0x33FFFFFF) else Color(0x18FFFFFF),
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF18181B),
                     contentColor = Color.White,
-                    border = BorderStroke(1.dp, Color(0x30FFFFFF)),
-                    modifier = Modifier.clickable {
-                        variant = "chrome"
-                        onVariantChange?.invoke("chrome")
-                    },
+                    border = BorderStroke(1.dp, Color(0xFF27272A)),
                 ) {
-                    Text(
-                        "Holo Chrome",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
+                    Row(
+                        modifier = Modifier.padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        listOf(EDITORIAL_CORAL, EDITORIAL_OBSIDIAN, EDITORIAL_COBALT).forEach { opt ->
+                            val selected = variant == opt.id
+                            Surface(
+                                shape = RoundedCornerShape(7.dp),
+                                color = if (selected) Color(0xFFFAFAFA) else Color.Transparent,
+                                contentColor = if (selected) Color(0xFF09090B) else Color(0xFFA1A1AA),
+                                modifier = Modifier.clickable {
+                                    variant = opt.id
+                                    onVariantChange?.invoke(opt.id)
+                                },
+                            ) {
+                                Text(
+                                    text = opt.label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (selected) Color(0xFF09090B) else Color(0xFFA1A1AA),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+                    }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (isDarkVariant) Color(0x33FFFFFF) else Color(0x18FFFFFF),
-                    contentColor = Color.White,
-                    border = BorderStroke(1.dp, Color(0x30FFFFFF)),
-                    modifier = Modifier.clickable {
-                        variant = "obsidian"
-                        onVariantChange?.invoke("obsidian")
-                    },
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        "Holo Dark",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                }
+                    OutlinedButton(
+                        onClick = { flipped = !flipped },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, Color(0xFF3F3F46)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFAFAFA)),
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Flip Card", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
 
-                OutlinedButton(
-                    onClick = { flipped = !flipped },
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, Color(0x40FFFFFF)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("Flip", fontSize = 11.5.sp)
-                }
-
-                Button(
-                    onClick = {
-                        shareMemberCardBitmap(
-                            context = context,
-                            identity = identity.copy(cardVariant = variant),
-                            spaceName = spaceName,
-                            spaceHex = spaceHex,
-                        )
-                    },
-                    shape = RoundedCornerShape(999.dp),
-                ) {
-                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("Share", fontSize = 11.5.sp)
+                    Button(
+                        onClick = {
+                            shareMemberCardBitmap(
+                                context = context,
+                                identity = identity.copy(cardVariant = variant),
+                                spaceHex = spaceHex,
+                                mintedDate = mintedDate,
+                            )
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFDF3B24),
+                            contentColor = Color(0xFFFFFBE8),
+                        ),
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share Card", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -569,84 +660,217 @@ fun BrexMemberIdCard(
 }
 
 @Composable
-private fun IdMetaRow(label: String, value: String, muted: Color, primary: Color) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, fontSize = 11.5.sp, color = muted)
-        Text(value, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = primary)
+private fun IdMetaRow(label: String, value: String, muted: Color, primary: Color, divider: Color) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = muted)
+            Text(value, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.height(4.dp))
+        Box(Modifier.fillMaxWidth().height(0.8.dp).background(divider))
     }
 }
 
-@Composable
-private fun StampPill(text: String, border: Color, ink: Color) {
-    Surface(
-        color = Color(0x28000000),
-        shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(0.7.dp, border),
-    ) {
-        Text(
-            text = text,
-            fontSize = 9.5.sp,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.SemiBold,
-            color = ink,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-        )
-    }
-}
-
+/**
+ * Renders the EXACT same 1080x1600 editorial poster card as the live UI composable
+ * and shares it as a high-resolution PNG via Android FileProvider.
+ */
 private fun shareMemberCardBitmap(
     context: Context,
     identity: MemberIdentity,
-    spaceName: String,
     spaceHex: String,
+    mintedDate: String,
 ) {
     runCatching {
-        val w = 720
-        val h = 1060
+        val w = 1080
+        val h = 1600
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = AndroidCanvas(bmp)
-        val dark = identity.cardVariant == "obsidian"
+        val pal = resolvePalette(identity.cardVariant)
+
+        val cleanName = identity.firstName.trim().ifBlank { "Explorer" }
+        val cleanRole = identity.role.trim().ifBlank { "Tabkeeper" }
+        val cleanAge = identity.age.trim()
+        val subtitle = if (cleanAge.isNotEmpty()) "$cleanRole · $cleanAge yrs" else "Zesty $cleanRole"
+        val code = deriveThreeLetterCode(cleanName)
+
+        // Outer warm paper poster clip
+        val cardPath = AndroidPath().apply {
+            addRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), 56f, 56f, AndroidPath.Direction.CW)
+        }
+        c.save()
+        c.clipPath(cardPath)
+        c.drawColor(pal.paper.toArgb())
+
+        // Top artwork window
+        val pad = 72f
+        val artW = w - pad * 2f
+        val artH = artW * 0.94f
+        val artRect = RectF(pad, pad, pad + artW, pad + artH)
+        val artPath = AndroidPath().apply {
+            addRoundRect(artRect, 20f, 20f, AndroidPath.Direction.CW)
+        }
+        c.save()
+        c.clipPath(artPath)
+
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
-                0f, 0f, w.toFloat(), h.toFloat(),
-                if (dark) intArrayOf(0xFF0A0C12.toInt(), 0xFF1F273B.toInt(), 0xFF090A0F.toInt())
-                else intArrayOf(0xFF7B818E.toInt(), 0xFFB8C0CE.toInt(), 0xFF6B7280.toInt()),
-                floatArrayOf(0f, 0.5f, 1f),
+                artRect.left,
+                artRect.top,
+                artRect.right,
+                artRect.bottom,
+                pal.artGradA.toArgb(),
+                pal.artGradB.toArgb(),
                 Shader.TileMode.CLAMP,
             )
         }
-        c.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), 48f, 48f, bgPaint)
+        c.drawRect(artRect, bgPaint)
 
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = AndroidColor.WHITE
-            textSize = 24f
-            typeface = Typeface.DEFAULT_BOLD
-            letterSpacing = 0.14f
-        }
-        c.drawText("BREXSEARCH IDENTITY CARD", 48f, 76f, titlePaint)
-        c.drawText("V1.0.39", 560f, 76f, titlePaint)
+        // Outer crescent disc
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        fillPaint.color = pal.artArc.toArgb()
+        c.drawCircle(artRect.left + artW * 0.71f, artRect.top + artH * 0.70f, artW * 0.605f, fillPaint)
 
-        val name = identity.firstName.ifBlank { "Explorer" }
+        // Upper cream oval moon
+        c.save()
+        val m1x = artRect.left + artW * 0.55f
+        val m1y = artRect.top + artH * 0.225f
+        c.rotate(-26f, m1x, m1y)
+        fillPaint.color = pal.artMoon.toArgb()
+        c.drawOval(RectF(m1x - artW * 0.165f, m1y - artW * 0.132f, m1x + artW * 0.165f, m1y + artW * 0.132f), fillPaint)
+        c.restore()
+
+        // Lower-left cream vertical oval moon
+        c.save()
+        val m2x = artRect.left + artW * 0.24f
+        val m2y = artRect.top + artH * 0.655f
+        c.rotate(5f, m2x, m2y)
+        fillPaint.color = pal.artMoon.toArgb()
+        c.drawOval(RectF(m2x - artW * 0.128f, m2y - artW * 0.172f, m2x + artW * 0.128f, m2y + artW * 0.172f), fillPaint)
+        c.restore()
+
+        // Foreground coral planet circle
+        fillPaint.color = if (pal.id == "obsidian") OkLabColor.parseArgb(spaceHex) else pal.artPlanet.toArgb()
+        c.drawCircle(artRect.left + artW * 0.70f, artRect.top + artH * 0.685f, artW * 0.375f, fillPaint)
+        c.restore()
+
+        // Bold Display Name
         val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = AndroidColor.WHITE
-            textSize = 60f
-            typeface = Typeface.DEFAULT_BOLD
+            color = pal.ink.toArgb()
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 114f
+            letterSpacing = -0.03f
+        }
+        while (namePaint.measureText(cleanName) > artW && namePaint.textSize > 62f) {
+            namePaint.textSize -= 6f
+        }
+        val nameY = artRect.bottom + 148f
+        c.drawText(cleanName, pad, nameY, namePaint)
+
+        // Monospace Role Subtitle
+        val rolePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = pal.ink.toArgb()
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 44f
+        }
+        c.drawText(subtitle, pad, nameY + 66f, rolePaint)
+
+        // Tilted Double-Ring Circular Stamp ("EARLY '26")
+        val stampR = 92f
+        val stampCx = pad + stampR + 4f
+        val stampCy = nameY + 190f
+        c.save()
+        c.rotate(-11f, stampCx, stampCy)
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = pal.ink.toArgb()
+            style = Paint.Style.STROKE
+            strokeWidth = 6.5f
+        }
+        c.drawCircle(stampCx, stampCy, stampR, strokePaint)
+        strokePaint.strokeWidth = 4f
+        strokePaint.pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
+        c.drawCircle(stampCx, stampCy, stampR - 14f, strokePaint)
+
+        val stampTopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = pal.ink.toArgb()
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 26f
+            textAlign = Paint.Align.CENTER
+            letterSpacing = 0.08f
+        }
+        c.drawText("EARLY", stampCx, stampCy - 18f, stampTopPaint)
+
+        val stampYrPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = pal.ink.toArgb()
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 62f
             textAlign = Paint.Align.CENTER
         }
-        c.drawText(name, w / 2f, 440f, namePaint)
+        c.drawText("'26", stampCx, stampCy + 44f, stampYrPaint)
+        c.restore()
 
-        val rowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = AndroidColor.argb(230, 255, 255, 255)
+        // Bottom-Left 3-Part Hatched Passport Ticket Pill ([CODE | //// | DATE])
+        val footerBottom = h - pad
+        val pillH = 74f
+        val pillY = footerBottom - pillH
+        val codeW = 148f
+        val hatchW = 54f
+        val ticketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = pal.ink.toArgb()
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             textSize = 32f
+            textAlign = Paint.Align.CENTER
         }
-        c.drawText("Role: ${identity.role}", 80f, 560f, rowPaint)
-        c.drawText("Age: ${identity.age} yrs", 80f, 625f, rowPaint)
-        c.drawText("Space: $spaceName ($spaceHex)", 80f, 690f, rowPaint)
-        c.drawText("Serial: BS-${identity.memberIdNumber.padStart(6, '0')}", 80f, 960f, titlePaint)
+        val dateW = maxOf(255f, ticketPaint.measureText(mintedDate) + 56f)
+        val pillRect = RectF(pad, pillY, pad + codeW + hatchW + dateW, pillY + pillH)
+        val pillPath = AndroidPath().apply { addRoundRect(pillRect, 18f, 18f, AndroidPath.Direction.CW) }
+
+        c.save()
+        c.clipPath(pillPath)
+        val hx = pad + codeW
+        val hatchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = pal.ink.toArgb()
+            strokeWidth = 3.2f
+        }
+        var off = -pillH
+        while (off < hatchW + pillH) {
+            c.drawLine(hx + off, pillY + pillH, hx + off + pillH, pillY, hatchPaint)
+            off += 12f
+        }
+        fillPaint.color = pal.paper.toArgb()
+        c.drawRect(pad, pillY, hx, pillY + pillH, fillPaint)
+        c.drawRect(hx + hatchW, pillY, pillRect.right, pillY + pillH, fillPaint)
+        hatchPaint.strokeWidth = 4f
+        c.drawLine(hx, pillY, hx, pillY + pillH, hatchPaint)
+        c.drawLine(hx + hatchW, pillY, hx + hatchW, pillY + pillH, hatchPaint)
+        c.restore()
+
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = pal.ink.toArgb()
+            style = Paint.Style.STROKE
+            strokeWidth = 4.5f
+        }
+        c.drawRoundRect(pillRect, 18f, 18f, borderPaint)
+
+        val textMidY = pillY + pillH / 2f + 11f
+        c.drawText(code, pad + codeW / 2f, textMidY, ticketPaint)
+        c.drawText(mintedDate, hx + hatchW + dateW / 2f, textMidY, ticketPaint)
+
+        // Bottom-Right Editorial Serif Mark ("OPEN / SOURCE")
+        val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = pal.ink.toArgb()
+            typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+            textSize = 44f
+            textAlign = Paint.Align.RIGHT
+        }
+        c.drawText("OPEN", w - pad, footerBottom - 54f, brandPaint)
+        c.drawText("SOURCE", w - pad, footerBottom - 4f, brandPaint)
+
+        c.restore()
 
         val outFile = File(context.cacheDir, "brexsearch_id_pass.png")
         FileOutputStream(outFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -654,10 +878,13 @@ private fun shareMemberCardBitmap(
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TEXT, "My BrexSearch Android Member ID Pass (${identity.role})")
+            putExtra(Intent.EXTRA_TEXT, "My BrexSearch Member ID — $cleanName ($subtitle)")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(Intent.createChooser(shareIntent, "Share BrexSearch Member ID").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        context.startActivity(
+            Intent.createChooser(shareIntent, "Share BrexSearch Member ID")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
     }
 }

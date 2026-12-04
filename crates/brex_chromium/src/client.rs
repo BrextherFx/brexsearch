@@ -1,6 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex, RwLock,
+};
 
 use brex_core::models::{DownloadState, PermissionChoice};
 use brex_core::security::{ClickTrackerStripper, ShieldRuleEngine, UrlClassifier};
@@ -8,6 +11,8 @@ use brex_ipc::{EngineEvent, WebPermissionKind};
 use cef::*;
 use tokio::sync::mpsc;
 use uuid::Uuid;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
 
 use crate::app::{BREX_SHELL_ORIGIN, MSG_PAGE, MSG_SHELL};
 use crate::scheme::{MemoryResourceHandler, SharedAssetRegistry};
@@ -66,6 +71,9 @@ pub struct SharedClientState {
     pub download_uuids: Arc<Mutex<HashMap<u32, Uuid>>>,
     pub wake_ui: Arc<dyn Fn() + Send + Sync>,
     pub document_scripts: Arc<Vec<String>>,
+    pub is_shutting_down: Arc<AtomicBool>,
+    pub pending_destroy_hwnds: Arc<Mutex<Vec<isize>>>,
+    pub cancelled_roles: Arc<Mutex<HashSet<BrowserRole>>>,
 }
 
 impl SharedClientState {
@@ -96,6 +104,18 @@ wrap_life_span_handler! {
                     .lock()
                     .unwrap()
                     .insert(self.role, b.clone());
+                if self.state.cancelled_roles.lock().unwrap().remove(&self.role) {
+                    if let Some(host) = b.host() {
+                        let hwnd_raw = host.window_handle().0;
+                        if !hwnd_raw.is_null() {
+                            unsafe {
+                                let _ = ShowWindow(HWND(hwnd_raw as *mut std::ffi::c_void), SW_HIDE);
+                            }
+                        }
+                        host.close_browser(1);
+                    }
+                    return;
+                }
                 self.state.emit(EngineEvent::WindowResized {
                     width: 0,
                     height: 0,
@@ -104,12 +124,42 @@ wrap_life_span_handler! {
             }
         }
 
+        fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
+            match self.role {
+                BrowserRole::Popup(_) => 0,
+                BrowserRole::Tab(_)
+                | BrowserRole::Peek
+                | BrowserRole::SidePanel
+                | BrowserRole::Shell => {
+                    let child_hwnd_raw: isize = browser
+                        .as_ref()
+                        .and_then(|b| b.host())
+                        .map(|h| h.window_handle().0 as isize)
+                        .unwrap_or(0);
+                    if child_hwnd_raw != 0 {
+                        unsafe {
+                            let _ = ShowWindow(HWND(child_hwnd_raw as *mut std::ffi::c_void), SW_HIDE);
+                        }
+                        if self.state.is_shutting_down.load(Ordering::SeqCst) {
+                            self.state.pending_destroy_hwnds.lock().unwrap().push(child_hwnd_raw);
+                        } else {
+                            self.state.emit(EngineEvent::DestroyChildWindow { hwnd: child_hwnd_raw });
+                        }
+                    }
+                    1
+                }
+            }
+        }
+
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             if let Some(b) = browser {
                 let id = b.identifier();
                 self.state.role_by_id.lock().unwrap().remove(&id);
                 self.state.doc_urls.lock().unwrap().remove(&id);
-                self.state.browser_map.lock().unwrap().remove(&self.role);
+                let mut map = self.state.browser_map.lock().unwrap();
+                if map.get(&self.role).map(|cur| cur.identifier()) == Some(id) {
+                    map.remove(&self.role);
+                }
             }
         }
 
@@ -766,6 +816,21 @@ wrap_dev_tools_message_observer! {
     }
 }
 
+wrap_focus_handler! {
+    pub struct BrexFocusHandler {
+        role: BrowserRole,
+        state: SharedClientState,
+    }
+
+    impl FocusHandler {
+        fn on_got_focus(&self, _browser: Option<&mut Browser>) {
+            if let BrowserRole::Tab(tab_id) = self.role {
+                self.state.emit(EngineEvent::TabFocused { tab_id });
+            }
+        }
+    }
+}
+
 wrap_context_menu_handler! {
     pub struct BrexContextMenuHandler {
         role: BrowserRole,
@@ -831,6 +896,10 @@ wrap_client! {
 
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
             Some(BrexContextMenuHandler::new(self.role))
+        }
+
+        fn focus_handler(&self) -> Option<FocusHandler> {
+            Some(BrexFocusHandler::new(self.role, self.state.clone()))
         }
 
         fn on_process_message_received(

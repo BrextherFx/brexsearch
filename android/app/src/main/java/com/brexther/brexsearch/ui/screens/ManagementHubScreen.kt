@@ -709,7 +709,7 @@ fun ManagementHubScreen(
 
                         item {
                             SectionBlock("Workspace Backup & Version Info") {
-                                Text("BrexSearch Android v1.0.39 (Build 10039) · Kotlin Jetpack Compose", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("BrexSearch Android v1.0.40 (Build 10040) · Kotlin Jetpack Compose", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 OutlinedButton(
                                     onClick = {
                                         val dump = vm.exportWorkspaceJson()

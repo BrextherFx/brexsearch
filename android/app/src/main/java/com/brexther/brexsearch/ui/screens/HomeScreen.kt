@@ -1,7 +1,14 @@
 package com.brexther.brexsearch.ui.screens
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,9 +42,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -76,12 +85,20 @@ fun HomeScreen(
     onOpenSetupGuide: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val cardBg = if (isDarkUi) Color(0xCE131824) else Color(0xDCFFFFFF)
-    val cardBorder = if (isDarkUi) Color(0x30FFFFFF) else Color(0x220F172A)
-    val inkPrimary = if (isDarkUi) Color(0xFFF4F6FA) else Color(0xFF121622)
-    val inkMuted = if (isDarkUi) Color(0xC2CBD5E1) else Color(0xFF475569)
+    val cardBg = if (isDarkUi) Color(0xE0111114) else Color(0xF0FFFFFF)
+    val cardBorder = if (isDarkUi) Color(0xFF27272A) else Color(0xFFE4E4E7)
+    val inkPrimary = if (isDarkUi) Color(0xFFFAFAFA) else Color(0xFF09090B)
+    val inkMuted = if (isDarkUi) Color(0xFFA1A1AA) else Color(0xFF52525B)
     val spaceAccent = Color(OkLabColor.parseArgb(activeSpace.accentHex))
     val lightPaper = homeTheme.isLightPaper
+
+    val beamAnim = rememberInfiniteTransition(label = "aceternity_beam")
+    val beamShift by beamAnim.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing), RepeatMode.Reverse),
+        label = "beamShift",
+    )
 
     val favorites = bookmarks.filter { it.isFavorite || it.folder.equals("Favorites", ignoreCase = true) }.take(8)
     val readLater = bookmarks.filter { it.folder.equals("Read Later", ignoreCase = true) }.take(4)
@@ -194,23 +211,29 @@ fun HomeScreen(
 
             Spacer(Modifier.height(18.dp))
 
-            // Frosted Glass Omnibox Composer Pill
-            Surface(
-                color = cardBg,
-                contentColor = inkPrimary,
-                shape = RoundedCornerShape(22.dp),
-                border = BorderStroke(1.2.dp, cardBorder),
-                shadowElevation = 8.dp,
+            // Aceternity Moving-Border + shadcn Zinc Omnibox Composer Pill
+            val beamBrush = Brush.horizontalGradient(
+                colors = listOf(
+                    cardBorder,
+                    spaceAccent.copy(alpha = 0.78f),
+                    Color(0xFFF472B6).copy(alpha = 0.55f * (0.5f + beamShift * 0.5f)),
+                    cardBorder,
+                ),
+            )
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .border(1.3.dp, beamBrush, RoundedCornerShape(18.dp))
+                    .background(cardBg)
                     .clickable(onClick = onOpenOmnibox),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(Icons.Rounded.Search, null, tint = spaceAccent, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Search, null, tint = spaceAccent, modifier = Modifier.size(19.dp))
                     Text(
                         text = "Search web, type URL or /command…",
                         fontSize = 14.sp,
@@ -218,17 +241,18 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f),
                     )
                     Surface(
-                        color = spaceAccent.copy(alpha = 0.16f),
+                        color = if (isDarkUi) Color(0xFF18181B) else Color(0xFFF4F4F5),
                         contentColor = spaceAccent,
-                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, spaceAccent.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.clickable(onClick = onOpenAi),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Icon(Icons.Rounded.AutoAwesome, null, tint = spaceAccent, modifier = Modifier.size(14.dp))
+                            Icon(Icons.Rounded.AutoAwesome, null, tint = spaceAccent, modifier = Modifier.size(13.dp))
                             Text("AI", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = spaceAccent)
                         }
                     }

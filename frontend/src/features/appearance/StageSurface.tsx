@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Moon, RotateCw, Search, X } from 'lucide-react';
 import { AutotypeSuggestionList, getAutotypeHint } from '../../components/AutotypeSuggestions';
 import { Favicon } from '../../components/Favicon';
@@ -68,7 +68,7 @@ function SplitPaneCard({
     <div
       className={`split-pane-col ${focused ? 'is-focused' : ''}`}
       data-split-tab-id={tab.id}
-      style={{ flex: `0 0 calc(${sizePct}% - 3px)` }}
+      style={{ flex: `${sizePct} 1 0%` }}
       onClick={() => {
         if (!focused) postToHost({ type: 'select_tab', tabId: tab.id });
       }}
@@ -313,15 +313,19 @@ function SplitPaneCard({
 
 function normalizeSplitSizes(raw: number[] | undefined, count: number): number[] {
   if (count <= 0) return [];
+  const equal = Array(count).fill(100 / count);
   if (!raw || raw.length !== count) {
-    return Array(count).fill(100 / count);
+    return equal;
   }
-  const sum = raw.reduce((a, b) => a + (Number.isFinite(b) ? Math.max(0, b) : 0), 0);
-  if (sum <= 0) {
-    return Array(count).fill(100 / count);
+  const cleaned = raw.map((v) => (Number.isFinite(v) ? Math.max(0, v) : 0));
+  const rawSum = cleaned.reduce((a, b) => a + b, 0);
+  if (rawSum <= 0) {
+    return equal;
   }
-  const scaled = raw.map((v) => (Math.max(0, v) / sum) * 100);
-  return scaled.map((v) => Math.max(12, v));
+  const minPct = Math.min(18, Math.floor(80 / count));
+  const clamped = cleaned.map((v) => Math.max(minPct, (v / rawSum) * 100));
+  const clampedSum = clamped.reduce((a, b) => a + b, 0);
+  return clamped.map((v) => (v / clampedSum) * 100);
 }
 
 function SplitViewContainer({
@@ -340,55 +344,109 @@ function SplitViewContainer({
   const [liveSizes, setLiveSizes] = useState<number[]>(() =>
     normalizeSplitSizes(split.sizes, paneTabs.length),
   );
+  const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{
+    index: number;
+    pointerId: number;
+    startPos: number;
+    totalSpan: number;
+    startSizes: number[];
+    lastSizes: number[];
+  } | null>(null);
+
+  const splitSizesKey = (split.sizes || []).join(',');
 
   useEffect(() => {
-    setLiveSizes(normalizeSplitSizes(split.sizes, paneTabs.length));
-  }, [split.id, split.sizes, paneTabs.length]);
+    if (!dragRef.current) {
+      setLiveSizes(normalizeSplitSizes(split.sizes, paneTabs.length));
+    }
+  }, [split.id, splitSizesKey, paneTabs.length]);
 
   if (paneTabs.length === 0) return null;
 
   const sizes = normalizeSplitSizes(liveSizes, paneTabs.length);
+  const notifyLayoutDirty = () => {
+    window.dispatchEvent(new Event('brex:layout-dirty'));
+  };
 
-  const startDragDivider = (index: number, e: React.MouseEvent) => {
+  const startDragDivider = (index: number, e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !gridRef.current) return;
     e.preventDefault();
-    const container = (e.currentTarget as HTMLElement).parentElement;
-    if (!container) return;
-    const rect = container.getBoundingClientRect();
+    e.stopPropagation();
+    const rect = gridRef.current.getBoundingClientRect();
+    const splitterSpace = Math.max(0, paneTabs.length - 1) * 8;
+    const totalSpan = Math.max(160, (isVertical ? rect.height : rect.width) - splitterSpace);
     const startPos = isVertical ? e.clientY : e.clientX;
-    const totalSpan = Math.max(100, isVertical ? rect.height : rect.width);
-    const initA = sizes[index];
-    const initB = sizes[index + 1];
-
-    const onMove = (me: MouseEvent) => {
-      const deltaPct = (((isVertical ? me.clientY : me.clientX) - startPos) / totalSpan) * 100;
-      const nextA = Math.max(15, Math.min(initA + initB - 15, initA + deltaPct));
-      const nextB = initA + initB - nextA;
-      const next = [...sizes];
-      next[index] = Number(nextA.toFixed(1));
-      next[index + 1] = Number(nextB.toFixed(1));
-      setLiveSizes(next);
+    const startSizes = [...sizes];
+    dragRef.current = {
+      index,
+      pointerId: e.pointerId,
+      startPos,
+      totalSpan,
+      startSizes,
+      lastSizes: startSizes,
     };
+    setDraggingIdx(index);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture unavailable
+    }
+  };
 
-    const onUp = (ue: MouseEvent) => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-      const deltaPct = (((isVertical ? ue.clientY : ue.clientX) - startPos) / totalSpan) * 100;
-      const nextA = Math.max(15, Math.min(initA + initB - 15, initA + deltaPct));
-      const nextB = initA + initB - nextA;
-      const next = [...sizes];
-      next[index] = Number(nextA.toFixed(1));
-      next[index + 1] = Number(nextB.toFixed(1));
-      postToHost({ type: 'resize_split', splitId: split.id, sizes: next });
-    };
+  const handleDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d || e.pointerId !== d.pointerId) return;
+    const pos = isVertical ? e.clientY : e.clientX;
+    const deltaPct = ((pos - d.startPos) / d.totalSpan) * 100;
+    const minPct = Math.min(18, Math.floor(80 / paneTabs.length));
+    const initA = d.startSizes[d.index];
+    const initB = d.startSizes[d.index + 1];
+    const combined = initA + initB;
+    const nextA = Math.max(minPct, Math.min(combined - minPct, initA + deltaPct));
+    const nextB = combined - nextA;
+    const next = [...d.startSizes];
+    next[d.index] = Number(nextA.toFixed(2));
+    next[d.index + 1] = Number(nextB.toFixed(2));
+    d.lastSizes = next;
+    setLiveSizes(next);
+    notifyLayoutDirty();
+  };
 
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+  const handleDragEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d || e.pointerId !== d.pointerId) return;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    const finalSizes = d.lastSizes;
+    dragRef.current = null;
+    setDraggingIdx(null);
+    postToHost({
+      type: 'resize_split',
+      splitId: split.id,
+      sizes: finalSizes.map((p) => Number((p / 100).toFixed(4))),
+    });
+    notifyLayoutDirty();
+  };
+
+  const resetSplitSizes = () => {
+    const evenPct = Array(paneTabs.length).fill(100 / paneTabs.length);
+    const evenRatios = Array(paneTabs.length).fill(Number((1 / paneTabs.length).toFixed(4)));
+    setLiveSizes(evenPct);
+    postToHost({ type: 'resize_split', splitId: split.id, sizes: evenRatios });
+    notifyLayoutDirty();
   };
 
   return (
-    <div className={`split-grid ${isVertical ? 'vertical' : ''}`}>
+    <div ref={gridRef} className={`split-grid ${isVertical ? 'vertical' : ''}`}>
       {paneTabs.map((paneTab, idx) => (
-        <div key={paneTab.id} style={{ display: 'contents' }}>
+        <Fragment key={paneTab.id}>
           <SplitPaneCard
             tab={paneTab}
             focused={(split.focusedTabId || paneTabs[0]?.id) === paneTab.id}
@@ -398,11 +456,16 @@ function SplitViewContainer({
           />
           {idx < paneTabs.length - 1 && (
             <div
-              className="split-splitter"
-              onMouseDown={(ev) => startDragDivider(idx, ev)}
+              className={`split-splitter ${draggingIdx === idx ? 'is-dragging' : ''}`}
+              title="Drag to resize · Double-click to reset"
+              onPointerDown={(ev) => startDragDivider(idx, ev)}
+              onPointerMove={handleDragMove}
+              onPointerUp={handleDragEnd}
+              onPointerCancel={handleDragEnd}
+              onDoubleClick={resetSplitSizes}
             />
           )}
-        </div>
+        </Fragment>
       ))}
     </div>
   );

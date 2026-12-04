@@ -974,7 +974,7 @@ impl AppState {
     }
 
     pub fn select_tab(&self, tab_id: Uuid) {
-        let load_info = {
+        let (load_info, sibling_loads) = {
             let mut g = self.inner.write().unwrap();
             let Some(pos) = g.snapshot.tabs.iter().position(|t| t.id == tab_id) else {
                 return;
@@ -1022,8 +1022,23 @@ impl AppState {
                 g.ai_page_injection_warning = false;
             }
             let profile_id = g.active_profile_id;
+            let mut siblings = Vec::new();
+            if let Some(sid) = split_id {
+                if let Some(sp) = g.snapshot.splits.iter().find(|s| s.id == sid) {
+                    for &stid in &sp.tab_ids {
+                        if stid == tab_id {
+                            continue;
+                        }
+                        if let Some(st) = g.snapshot.tabs.iter().find(|t| t.id == stid) {
+                            if !st.is_sleeping && Self::is_live_web_url(&st.url) {
+                                siblings.push((st.id, st.space_id, profile_id, st.url.clone(), st.is_private));
+                            }
+                        }
+                    }
+                }
+            }
             Self::touch_recent(&mut g.recent_tab_history, tab_id);
-            (space_id, profile_id, url, is_private, was_sleeping)
+            ((space_id, profile_id, url, is_private, was_sleeping), siblings)
         };
 
         if load_info.4 {
@@ -1040,6 +1055,16 @@ impl AppState {
                 reload_from_origin: false,
             });
             self.emit(HostCommand::RefreshAiPageContext { tab_id });
+        }
+        for (stid, ssid, spid, su, spriv) in sibling_loads {
+            self.emit(HostCommand::EnsureTabLoaded {
+                tab_id: stid,
+                space_id: ssid,
+                profile_id: spid,
+                url: su,
+                is_private: spriv,
+                reload_from_origin: false,
+            });
         }
         self.persist_snapshot();
         self.emit_layout_sync();
@@ -1059,15 +1084,40 @@ impl AppState {
                 g.media_paused = false;
             }
 
-            // Clean up any split memberships
+            // Clean up any split memberships and keep sizes normalized
             let mut splits_to_drop = Vec::new();
+            let mut dissolved_tabs = Vec::new();
+            let mut surviving_split_sibling: Option<Uuid> = None;
             for sp in &mut g.snapshot.splits {
-                sp.tab_ids.retain(|id| *id != tab_id);
-                if sp.focused_tab_id == Some(tab_id) {
-                    sp.focused_tab_id = sp.tab_ids.first().copied();
-                }
-                if sp.tab_ids.len() < 2 {
-                    splits_to_drop.push(sp.id);
+                if let Some(idx) = sp.tab_ids.iter().position(|id| *id == tab_id) {
+                    sp.tab_ids.remove(idx);
+                    if idx < sp.sizes.len() {
+                        sp.sizes.remove(idx);
+                    }
+                    let fallback_sib = sp
+                        .tab_ids
+                        .get(idx)
+                        .or_else(|| sp.tab_ids.last())
+                        .copied();
+                    surviving_split_sibling = fallback_sib;
+                    if sp.focused_tab_id == Some(tab_id) {
+                        sp.focused_tab_id = fallback_sib;
+                    }
+                    if sp.tab_ids.len() < 2 {
+                        dissolved_tabs.extend(sp.tab_ids.iter().copied());
+                        splits_to_drop.push(sp.id);
+                    } else if sp.sizes.len() == sp.tab_ids.len() {
+                        let sum: f64 = sp.sizes.iter().map(|v| v.max(0.0)).sum();
+                        if sum > 0.0 {
+                            sp.sizes = sp.sizes.iter().map(|v| v.max(0.0) / sum).collect();
+                        } else {
+                            let n = sp.tab_ids.len() as f64;
+                            sp.sizes = vec![1.0 / n; sp.tab_ids.len()];
+                        }
+                    } else {
+                        let n = sp.tab_ids.len() as f64;
+                        sp.sizes = vec![1.0 / n; sp.tab_ids.len()];
+                    }
                 }
             }
             if !splits_to_drop.is_empty() {
@@ -1075,6 +1125,9 @@ impl AppState {
                     if t.split_id.map(|s| splits_to_drop.contains(&s)).unwrap_or(false) {
                         t.split_id = None;
                     }
+                }
+                for tid in &dissolved_tabs {
+                    g.pane_rects.remove(tid);
                 }
                 g.snapshot.splits.retain(|s| !splits_to_drop.contains(&s.id));
             }
@@ -1098,8 +1151,13 @@ impl AppState {
             g.last_page_snapshots.remove(&tab_id);
 
             if g.active_tab_id == Some(tab_id) {
-                let mut next_id = None;
-                if g.settings.close_goes_back_to_previous {
+                let mut next_id = surviving_split_sibling.filter(|sid| {
+                    g.snapshot
+                        .tabs
+                        .iter()
+                        .any(|t| t.id == *sid && t.space_id == g.active_space_id)
+                });
+                if next_id.is_none() && g.settings.close_goes_back_to_previous {
                     next_id = g
                         .recent_tab_history
                         .iter()
@@ -1387,10 +1445,9 @@ impl AppState {
                         }
                     }
                 } else if Self::is_live_web_url(&atab.url) {
-                    let rect = g.pane_rects.get(&aid).copied().unwrap_or(g.stage_rect);
                     panes.push(PaneBoundsSpec {
                         tab_id: aid,
-                        rect,
+                        rect: g.stage_rect,
                         active: true,
                     });
                 }
@@ -2953,16 +3010,34 @@ impl AppState {
                     msg.get("splitId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()),
                     msg.get("sizes").and_then(|v| v.as_array()),
                 ) {
-                    let parsed: Vec<f64> = sizes.iter().filter_map(|x| x.as_f64()).collect();
-                    let mut g = self.inner.write().unwrap();
-                    if let Some(sp) = g.snapshot.splits.iter_mut().find(|s| s.id == sid) {
-                        if parsed.len() == sp.tab_ids.len() {
-                            sp.sizes = parsed;
+                    let parsed: Vec<f64> = sizes
+                        .iter()
+                        .filter_map(|x| x.as_f64())
+                        .filter(|v| v.is_finite() && *v > 0.0)
+                        .collect();
+                    let mut updated = false;
+                    {
+                        let mut g = self.inner.write().unwrap();
+                        if let Some(sp) = g.snapshot.splits.iter_mut().find(|s| s.id == sid) {
+                            if parsed.len() == sp.tab_ids.len() {
+                                let raw_sum: f64 = parsed.iter().sum();
+                                if raw_sum > 0.0 {
+                                    let clamped: Vec<f64> = parsed
+                                        .iter()
+                                        .map(|v| (v / raw_sum).max(0.10))
+                                        .collect();
+                                    let norm_sum: f64 = clamped.iter().sum();
+                                    sp.sizes = clamped.into_iter().map(|v| v / norm_sum).collect();
+                                    updated = true;
+                                }
+                            }
                         }
                     }
-                    drop(g);
-                    self.persist_snapshot();
-                    self.emit_layout_sync();
+                    if updated {
+                        self.persist_snapshot();
+                        self.emit(HostCommand::SyncChromeUi);
+                        self.emit_layout_sync();
+                    }
                 }
             }
             "close_split_pane" => {
@@ -5843,6 +5918,155 @@ mod tests {
         assert_eq!(state["settings"]["memberAge"], "22");
         assert_eq!(state["settings"]["memberRole"], "Developer");
         assert_eq!(state["settings"]["memberIdNumber"], "020801");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_split_resize_and_close_pane_dissolves_and_focuses_sibling() {
+        let (app, dir) = temp_app();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.attach_host(tx, Arc::new(|| {}));
+
+        let left_id = app.open_or_navigate_tab("https://example.com", true, false, false, None);
+        app.create_split_for_current(Some("https://www.iana.org/domains/reserved"));
+        let (split_id, right_id) = {
+            let g = app.inner.read().unwrap();
+            let sp = g.snapshot.splits.first().expect("split created");
+            assert_eq!(sp.tab_ids.len(), 2);
+            (sp.id, sp.tab_ids[1])
+        };
+
+        let stage = RectSpec {
+            x: 240,
+            y: 44,
+            width: 1200,
+            height: 800,
+        };
+        {
+            let mut g = app.inner.write().unwrap();
+            g.stage_rect = stage;
+            g.pane_rects.insert(
+                left_id,
+                RectSpec {
+                    x: 240,
+                    y: 80,
+                    width: 595,
+                    height: 760,
+                },
+            );
+            g.pane_rects.insert(
+                right_id,
+                RectSpec {
+                    x: 845,
+                    y: 80,
+                    width: 595,
+                    height: 760,
+                },
+            );
+        }
+        while rx.try_recv().is_ok() {}
+
+        app.handle_webview_message(
+            &json!({
+                "type": "resize_split",
+                "splitId": split_id.to_string(),
+                "sizes": [64.0, 36.0]
+            })
+            .to_string(),
+            None,
+        );
+
+        let mut saw_sync = false;
+        while let Ok(cmd) = rx.try_recv() {
+            if matches!(cmd, HostCommand::SyncChromeUi) {
+                saw_sync = true;
+            }
+        }
+        assert!(saw_sync, "resize_split should emit SyncChromeUi");
+        {
+            let g = app.inner.read().unwrap();
+            let sp = g.snapshot.splits.first().unwrap();
+            assert!((sp.sizes[0] - 0.64).abs() < 1e-4);
+            assert!((sp.sizes[1] - 0.36).abs() < 1e-4);
+        }
+
+        app.handle_webview_message(
+            &json!({
+                "type": "close_split_pane",
+                "tabId": right_id.to_string()
+            })
+            .to_string(),
+            None,
+        );
+
+        {
+            let g = app.inner.read().unwrap();
+            assert!(g.snapshot.splits.is_empty(), "2-pane split should dissolve");
+            assert_eq!(g.active_tab_id, Some(left_id), "surviving split sibling must become active");
+            let left_tab = g.snapshot.tabs.iter().find(|t| t.id == left_id).unwrap();
+            assert!(left_tab.split_id.is_none());
+            assert!(
+                !g.pane_rects.contains_key(&left_id),
+                "stale half-width pane rect must be cleared on dissolve"
+            );
+        }
+
+        let mut last_panes = None;
+        while let Ok(cmd) = rx.try_recv() {
+            if let HostCommand::UpdateLayout { panes, .. } = cmd {
+                last_panes = Some(panes);
+            }
+        }
+        let panes = last_panes.expect("close_split_pane emits UpdateLayout");
+        assert_eq!(panes.len(), 1);
+        assert_eq!(panes[0].tab_id, left_id);
+        assert_eq!(panes[0].rect.width, stage.width);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_three_pane_split_close_rebalances_sizes() {
+        let (app, dir) = temp_app();
+        app.open_or_navigate_tab("https://example.com", true, false, false, None);
+        app.create_split_for_current(Some("https://rust-lang.org"));
+        app.create_split_for_current(Some("https://www.wikipedia.org"));
+
+        let (split_id, mid_id) = {
+            let g = app.inner.read().unwrap();
+            let sp = g.snapshot.splits.first().unwrap();
+            assert_eq!(sp.tab_ids.len(), 3);
+            (sp.id, sp.tab_ids[1])
+        };
+
+        app.handle_webview_message(
+            &json!({
+                "type": "resize_split",
+                "splitId": split_id.to_string(),
+                "sizes": [0.5, 0.25, 0.25]
+            })
+            .to_string(),
+            None,
+        );
+
+        app.handle_webview_message(
+            &json!({
+                "type": "close_split_pane",
+                "tabId": mid_id.to_string()
+            })
+            .to_string(),
+            None,
+        );
+
+        let g = app.inner.read().unwrap();
+        let sp = g.snapshot.splits.first().expect("2 panes remain in split");
+        assert_eq!(sp.tab_ids.len(), 2);
+        assert_eq!(sp.sizes.len(), 2);
+        let sum: f64 = sp.sizes.iter().sum();
+        assert!((sum - 1.0).abs() < 1e-6);
+        assert!((sp.sizes[0] - (0.5 / 0.75)).abs() < 1e-4);
+        assert!((sp.sizes[1] - (0.25 / 0.75)).abs() < 1e-4);
+
         let _ = std::fs::remove_dir_all(dir);
     }
 }

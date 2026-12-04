@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::{
-    atomic::{AtomicI32, Ordering},
+    atomic::{AtomicBool, AtomicI32, Ordering},
     Arc, Mutex, RwLock,
 };
 
@@ -20,8 +20,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetWindowRect, SetWindowPos, ShowWindow, HWND_BOTTOM, HWND_TOP, SWP_NOACTIVATE,
-    SW_HIDE, SW_SHOW,
+    DestroyWindow, GetClientRect, GetWindowRect, IsWindow, SetWindowPos, ShowWindow, HWND_BOTTOM,
+    HWND_TOP, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOWNA,
 };
 
 use crate::app::{BREX_SCHEME, BREX_SHELL_HOST};
@@ -37,6 +37,10 @@ pub struct ChromiumHost {
     request_contexts: HashMap<String, RequestContext>,
     created_roles: HashSet<BrowserRole>,
     last_rgn: HashMap<BrowserRole, (i32, i32, i32, Vec<[i32; 4]>)>,
+    last_pane_rect: HashMap<BrowserRole, RectBounds>,
+    hidden_roles: HashSet<BrowserRole>,
+    visible_roles: HashSet<BrowserRole>,
+    last_shell_size: Option<(i32, i32)>,
     next_cdp_id: AtomicI32,
     devtools_attached: HashSet<i32>,
     devtools_regs: Vec<Registration>,
@@ -65,6 +69,9 @@ impl ChromiumHost {
             download_uuids: Arc::new(Mutex::new(HashMap::new())),
             wake_ui,
             document_scripts,
+            is_shutting_down: Arc::new(AtomicBool::new(false)),
+            pending_destroy_hwnds: Arc::new(Mutex::new(Vec::new())),
+            cancelled_roles: Arc::new(Mutex::new(HashSet::new())),
         };
         let _ = std::fs::create_dir_all(&root_data_dir);
         let clean_root = root_data_dir
@@ -83,6 +90,10 @@ impl ChromiumHost {
             request_contexts: HashMap::new(),
             created_roles: HashSet::new(),
             last_rgn: HashMap::new(),
+            last_pane_rect: HashMap::new(),
+            hidden_roles: HashSet::new(),
+            visible_roles: HashSet::new(),
+            last_shell_size: None,
             next_cdp_id: AtomicI32::new(100),
             devtools_attached: HashSet::new(),
             devtools_regs: Vec::new(),
@@ -152,6 +163,7 @@ impl ChromiumHost {
             return;
         }
         self.created_roles.insert(role);
+        self.client_state.cancelled_roles.lock().unwrap().remove(&role);
 
         let parent_handle: cef::sys::cef_window_handle_t =
             unsafe { std::mem::transmute(self.hwnd_main.0) };
@@ -245,8 +257,13 @@ impl ChromiumHost {
         );
     }
 
-    pub fn resize_shell(&self, width: i32, height: i32) {
+    pub fn resize_shell(&mut self, width: i32, height: i32) {
+        let w = width.max(1);
+        let h = height.max(1);
         if let Some(shell) = self.browser_for(BrowserRole::Shell) {
+            if self.last_shell_size == Some((w, h)) {
+                return;
+            }
             if let Some(hwnd) = Self::child_hwnd(&shell) {
                 unsafe {
                     let _ = SetWindowPos(
@@ -254,14 +271,15 @@ impl ChromiumHost {
                         Some(HWND_BOTTOM),
                         0,
                         0,
-                        width.max(1),
-                        height.max(1),
+                        w,
+                        h,
                         SWP_NOACTIVATE,
                     );
                 }
+                self.last_shell_size = Some((w, h));
             }
-            if let Some(h) = shell.host() {
-                h.was_resized();
+            if let Some(h_host) = shell.host() {
+                h_host.was_resized();
             }
         }
     }
@@ -332,10 +350,20 @@ impl ChromiumHost {
                 let role = BrowserRole::Tab(tab_id);
                 self.created_roles.remove(&role);
                 self.last_rgn.remove(&role);
+                self.last_pane_rect.remove(&role);
+                self.visible_roles.remove(&role);
+                self.hidden_roles.remove(&role);
                 if let Some(b) = self.browser_for(role) {
+                    if let Some(hwnd) = Self::child_hwnd(&b) {
+                        unsafe {
+                            let _ = ShowWindow(hwnd, SW_HIDE);
+                        }
+                    }
                     if let Some(h) = b.host() {
                         h.close_browser(1);
                     }
+                } else {
+                    self.client_state.cancelled_roles.lock().unwrap().insert(role);
                 }
             }
             EngineCommand::ResumeTab { .. } => {}
@@ -624,9 +652,17 @@ impl ChromiumHost {
             let BrowserRole::Tab(tid) = role else { continue; };
             let Some(hwnd) = Self::child_hwnd(&browser) else { continue; };
             if !modal_hides_tabs {
-                if let Some(rect) = pane_map.get(&tid) {
+                if let Some(&rect) = pane_map.get(&tid) {
                     let wp = rect.width.max(1);
                     let hp = rect.height.max(1);
+                    let norm_rect = RectBounds {
+                        x: rect.x,
+                        y: rect.y,
+                        width: wp,
+                        height: hp,
+                    };
+                    let was_visible = self.visible_roles.contains(&role);
+                    let rect_changed = self.last_pane_rect.get(&role) != Some(&norm_rect);
                     let holes: Vec<[i32; 4]> = cutouts
                         .iter()
                         .filter_map(|c| {
@@ -642,26 +678,53 @@ impl ChromiumHost {
                         })
                         .collect();
                     unsafe {
-                        let _ = SetWindowPos(hwnd, Some(HWND_TOP), rect.x, rect.y, wp, hp, SWP_NOACTIVATE);
+                        if rect_changed || !was_visible {
+                            let (z_after, flags) = if was_visible {
+                                (None, SWP_NOACTIVATE | SWP_NOZORDER)
+                            } else {
+                                (Some(HWND_TOP), SWP_NOACTIVATE)
+                            };
+                            let _ = SetWindowPos(
+                                hwnd,
+                                z_after,
+                                rect.x,
+                                rect.y,
+                                wp,
+                                hp,
+                                flags,
+                            );
+                            self.last_pane_rect.insert(role, norm_rect);
+                        }
                         let key = (wp, hp, card_r, holes.clone());
                         if self.last_rgn.get(&role) != Some(&key) {
                             Self::apply_card_rgn(hwnd, wp, hp, card_r, &holes);
                             self.last_rgn.insert(role, key);
                         }
-                        let _ = ShowWindow(hwnd, SW_SHOW);
+                        if !was_visible {
+                            let _ = ShowWindow(hwnd, SW_SHOWNA);
+                            self.visible_roles.insert(role);
+                            self.hidden_roles.remove(&role);
+                        }
                     }
                     if let Some(host) = browser.host() {
-                        host.was_hidden(0);
-                        host.was_resized();
+                        if !was_visible {
+                            host.was_hidden(0);
+                        }
+                        if rect_changed || !was_visible {
+                            host.was_resized();
+                        }
                     }
                     continue;
                 }
             }
-            unsafe {
-                let _ = ShowWindow(hwnd, SW_HIDE);
-            }
-            if let Some(host) = browser.host() {
-                host.was_hidden(1);
+            self.visible_roles.remove(&role);
+            if self.hidden_roles.insert(role) {
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
+                if let Some(host) = browser.host() {
+                    host.was_hidden(1);
+                }
             }
         }
 
@@ -692,7 +755,7 @@ impl ChromiumHost {
                     let hp = rect.height.max(1);
                     unsafe {
                         let _ = SetWindowPos(hwnd, Some(HWND_TOP), rect.x, rect.y, wp, hp, SWP_NOACTIVATE);
-                        let _ = ShowWindow(hwnd, SW_SHOW);
+                        let _ = ShowWindow(hwnd, SW_SHOWNA);
                         Self::apply_card_rgn(hwnd, wp, hp, radius, &[]);
                     }
                 }
@@ -715,6 +778,7 @@ impl ChromiumHost {
 
     /// Cleanly closes all active CEF browser views and pumps until `on_before_close` drains.
     pub fn close_all(&self) {
+        self.client_state.is_shutting_down.store(true, Ordering::SeqCst);
         let browsers: Vec<Browser> = self
             .client_state
             .browser_map
@@ -733,6 +797,20 @@ impl ChromiumHost {
             && std::time::Instant::now() < deadline
         {
             crate::runtime::pump_cef_work();
+            let to_destroy: Vec<isize> = {
+                let mut q = self.client_state.pending_destroy_hwnds.lock().unwrap();
+                std::mem::take(&mut *q)
+            };
+            for raw in to_destroy {
+                let target = HWND(raw as *mut c_void);
+                if !target.0.is_null() && target != self.hwnd_main {
+                    unsafe {
+                        if IsWindow(Some(target)).as_bool() {
+                            let _ = DestroyWindow(target);
+                        }
+                    }
+                }
+            }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }

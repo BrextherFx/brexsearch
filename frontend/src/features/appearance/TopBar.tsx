@@ -190,6 +190,7 @@ export function TopBar() {
               <span className="page-toolbar-text" style={{ color: activeTab?.url ? 'var(--text-primary)' : 'var(--text-muted)' }}>
                 {displayAddr}
               </span>
+              {!activeTab?.url && <kbd className="topbar-kbd">Ctrl L</kbd>}
 
               {activeTab?.url && (
                 <button

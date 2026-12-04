@@ -106,6 +106,7 @@ export function HomeScreen() {
         </div>
 
         <div className="home-composer-wrap">
+          <div className="home-composer-beam">
           <form className="home-composer-card" onSubmit={submitQuery}>
             <div className="autotype-input-stack">
               {autotypeHint && (
@@ -178,6 +179,7 @@ export function HomeScreen() {
               </button>
             </div>
           </form>
+          </div>
 
           {showSuggestions && (
             <div className="home-autotype-dropdown">

@@ -233,8 +233,8 @@ data class MemberIdentity(
     val firstName: String = "",
     val age: String = "",
     val role: String = "Developer",
-    val memberIdNumber: String = "020037",
-    val cardVariant: String = "chrome",
+    val memberIdNumber: String = "020040",
+    val cardVariant: String = "editorial",
     val mintedAt: Long = 0L,
 ) {
     val isMinted: Boolean get() = firstName.isNotBlank() && age.isNotBlank() && role.isNotBlank()

@@ -59,12 +59,22 @@ export function useLayoutGeometrySync(
       });
 
       const activeTab = snapshot?.tabs?.find((t) => t.id === snapshot.activeTabId);
-      const isLiveWeb = Boolean(
-        activeTab &&
-          !activeTab.isSleeping &&
-          !activeTab.loadError &&
-          isLiveWebUrl(activeTab.url),
-      );
+      const activeSplit = activeTab?.splitId
+        ? snapshot?.splits?.find((sp) => sp.id === activeTab.splitId)
+        : undefined;
+      const splitTabs = activeSplit
+        ? activeSplit.tabIds
+            .map((id) => snapshot?.tabs?.find((t) => t.id === id))
+            .filter((t): t is NonNullable<typeof t> => Boolean(t))
+        : [];
+      const isLiveWeb = splitTabs.length > 0
+        ? splitTabs.some((t) => !t.isSleeping && !t.loadError && isLiveWebUrl(t.url))
+        : Boolean(
+            activeTab &&
+              !activeTab.isSleeping &&
+              !activeTab.loadError &&
+              isLiveWebUrl(activeTab.url),
+          );
       const modalKeepsPageVisible =
         isLiveWeb &&
         ((modal === 'omnibox' && !snapshot?.settings?.fieldHidesPage) ||
@@ -91,23 +101,36 @@ export function useLayoutGeometrySync(
       rafRef.current = requestAnimationFrame(pushGeometry);
     };
 
-    schedule();
     const ro = new ResizeObserver(schedule);
+    const observeDynamicTargets = () => {
+      document
+        .querySelectorAll<HTMLElement>('[data-win-cutout], [data-split-pane]')
+        .forEach((el) => ro.observe(el));
+    };
+
+    schedule();
     if (stageRef.current) ro.observe(stageRef.current);
-    document.querySelectorAll<HTMLElement>('[data-win-cutout]').forEach((el) => ro.observe(el));
+    observeDynamicTargets();
 
     const mo = new MutationObserver(() => {
-      document.querySelectorAll<HTMLElement>('[data-win-cutout]').forEach((el) => ro.observe(el));
+      observeDynamicTargets();
       schedule();
     });
-    mo.observe(document.body, { childList: true, subtree: true });
+    mo.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-split-pane'],
+    });
 
     window.addEventListener('resize', schedule);
+    window.addEventListener('brex:layout-dirty', schedule);
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       ro.disconnect();
       mo.disconnect();
       window.removeEventListener('resize', schedule);
+      window.removeEventListener('brex:layout-dirty', schedule);
     };
   }, [snapshot, modal, contextMenu, stageRef]);
 }

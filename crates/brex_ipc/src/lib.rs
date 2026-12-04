@@ -361,6 +361,12 @@ pub enum EngineEvent {
         tab_id: Uuid,
         fullscreen: bool,
     },
+    TabFocused {
+        tab_id: Uuid,
+    },
+    DestroyChildWindow {
+        hwnd: isize,
+    },
     WindowResized {
         width: i32,
         height: i32,

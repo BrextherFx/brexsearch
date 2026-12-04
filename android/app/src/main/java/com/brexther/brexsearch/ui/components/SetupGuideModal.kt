@@ -103,21 +103,21 @@ fun SetupGuideOverlay(
     val wizardScheme = darkColorScheme(
         primary = MaterialTheme.colorScheme.primary,
         onPrimary = Color.White,
-        background = Color(0xFF0B0E16),
-        surface = Color(0xFF131824),
-        surfaceVariant = Color(0xFF1D2434),
-        onBackground = Color(0xFFF4F6FA),
-        onSurface = Color(0xFFF4F6FA),
-        onSurfaceVariant = Color(0xFFA8B3C8),
-        outline = Color(0x38FFFFFF),
+        background = Color(0xFF09090B),
+        surface = Color(0xFF111114),
+        surfaceVariant = Color(0xFF18181B),
+        onBackground = Color(0xFFFAFAFA),
+        onSurface = Color(0xFFFAFAFA),
+        onSurfaceVariant = Color(0xFFA1A1AA),
+        outline = Color(0xFF27272A),
     )
 
     MaterialTheme(colorScheme = wizardScheme) {
-        CompositionLocalProvider(LocalContentColor provides Color(0xFFF4F6FA)) {
+        CompositionLocalProvider(LocalContentColor provides Color(0xFFFAFAFA)) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
-                color = Color(0xF60B0E16),
-                contentColor = Color(0xFFF4F6FA),
+                color = Color(0xFA09090B),
+                contentColor = Color(0xFFFAFAFA),
             ) {
                 Column(
                     modifier = Modifier
@@ -135,7 +135,7 @@ fun SetupGuideOverlay(
                     ) {
                         Column {
                             Text("BrexSearch Android", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Color.White)
-                            Text("Setup Guide · v1.0.39", fontSize = 11.5.sp, color = Color(0xFF94A3B8))
+                            Text("Setup Guide · v1.0.40", fontSize = 11.5.sp, color = Color(0xFFA1A1AA))
                         }
                         TextButton(onClick = onSkip) {
                             Text("Skip Setup", color = Color(0xFF93C5FD))
@@ -553,9 +553,9 @@ fun MintedIdCelebrationOverlay(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Drag to tilt your brushed-metal ID pass in 3D or tap to flip.",
+                        "Drag to tilt your editorial ID pass in 3D, tap to flip, or share as PNG.",
                         fontSize = 12.5.sp,
-                        color = Color(0xFF94A3B8),
+                        color = Color(0xFFA1A1AA),
                     )
                 }
 

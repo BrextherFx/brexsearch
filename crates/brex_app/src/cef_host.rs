@@ -18,8 +18,8 @@ use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, IsZoomed, SetForegroundWindow, ShowWindow, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
-    SW_MAXIMIZE,
+    DestroyWindow, GetParent, IsWindow, IsZoomed, SetForegroundWindow, ShowWindow, SW_MAXIMIZE,
+    SW_MINIMIZE, SW_RESTORE, SW_SHOW,
 };
 
 use crate::bridge::{AppState, HostCommand, WindowCmd};
@@ -1029,6 +1029,46 @@ impl CefBrowserBridge {
                 from_shell,
             } => {
                 self.handle_shortcut(vk_code, ctrl, shift, alt, from_shell);
+            }
+            EngineEvent::TabFocused { tab_id } => {
+                let mut changed = false;
+                {
+                    let mut g = self.app.inner.write().unwrap();
+                    if g.active_tab_id != Some(tab_id) {
+                        if let Some(split_id) = g
+                            .snapshot
+                            .tabs
+                            .iter()
+                            .find(|t| t.id == tab_id)
+                            .and_then(|t| t.split_id)
+                        {
+                            if let Some(sp) =
+                                g.snapshot.splits.iter_mut().find(|s| s.id == split_id)
+                            {
+                                if sp.tab_ids.contains(&tab_id) {
+                                    sp.focused_tab_id = Some(tab_id);
+                                    g.active_tab_id = Some(tab_id);
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if changed {
+                    self.app.emit(HostCommand::SyncChromeUi);
+                }
+            }
+            EngineEvent::DestroyChildWindow { hwnd } => {
+                let target = HWND(hwnd as *mut std::ffi::c_void);
+                if !target.0.is_null() && target != self.hwnd_main {
+                    unsafe {
+                        if IsWindow(Some(target)).as_bool()
+                            && GetParent(target).ok() == Some(self.hwnd_main)
+                        {
+                            let _ = DestroyWindow(target);
+                        }
+                    }
+                }
             }
             EngineEvent::WindowResized { .. } => {
                 let (w, h) = get_client_size(self.hwnd_main);

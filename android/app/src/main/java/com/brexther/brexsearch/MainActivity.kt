@@ -657,26 +657,42 @@ private fun BrowserNavBar(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val barContainer = if (isDarkUi) Color(0xEC161B28) else Color(0xF5FFFFFF)
-    val barInk = if (isDarkUi) Color(0xFFF4F6FA) else Color(0xFF121622)
-    val barBorder = if (isDarkUi) Color(0x2EFFFFFF) else Color(0x1F0F172A)
-    val pillContainer = if (isDarkUi) Color(0xFF232A3C) else Color(0xFFEAF0F8)
+    val barContainer = if (isDarkUi) Color(0xF20C0C10) else Color(0xFAFFFFFF)
+    val barInk = if (isDarkUi) Color(0xFFFAFAFA) else Color(0xFF09090B)
+    val barBorder = if (isDarkUi) Color(0xFF27272A) else Color(0xFFE4E4E7)
+    val pillContainer = if (isDarkUi) Color(0xFF18181B) else Color(0xFFF4F4F5)
     val shieldGreen = if (isDarkUi) Color(0xFF4ADE80) else Color(0xFF16A34A)
     val shieldText = if (isDarkUi) Color(0xFFBBF7D0) else Color(0xFF166534)
-    val shieldBg = if (shieldLevel == ShieldLevel.OFF) pillContainer else if (isDarkUi) Color(0x2E22C55E) else Color(0x1F16A34A)
-    val disabledInk = barInk.copy(alpha = 0.36f)
+    val shieldBg = if (shieldLevel == ShieldLevel.OFF) pillContainer else if (isDarkUi) Color(0x2622C55E) else Color(0x1C16A34A)
+    val disabledInk = barInk.copy(alpha = 0.34f)
 
     CompositionLocalProvider(LocalContentColor provides barInk) {
         Surface(
             color = barContainer,
             contentColor = barInk,
-            border = BorderStroke(0.9.dp, barBorder),
-            shape = RoundedCornerShape(22.dp),
-            shadowElevation = 10.dp,
+            border = BorderStroke(1.dp, barBorder),
+            shape = RoundedCornerShape(18.dp),
+            shadowElevation = 12.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 7.dp),
         ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Aceternity subtle top specular light beam on Floating Dock
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkUi) 0.55f else 0.35f),
+                                    Color.Transparent,
+                                ),
+                            ),
+                        ),
+                )
             Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                 // Row 1: Omnibox Pill + Shield Counter + Reload
                 Row(
@@ -837,6 +853,7 @@ private fun BrowserNavBar(
                         }
                     }
                 }
+            }
             }
         }
     }
