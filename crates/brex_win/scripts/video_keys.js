@@ -143,7 +143,11 @@
     const v = findPrimaryVideo();
     if (!v) return;
 
-    if ((e.code === 'Space' || e.key === ' ') && !e.target?.closest?.('button,a,input,textarea,select,summary,[contenteditable]')) {
+    if ((e.code === 'Space' || e.key === ' ') && !e.target?.closest?.('a,input,textarea,select,summary,[contenteditable],[role="textbox"],[role="searchbox"]')) {
+      const btn = e.target?.closest?.('button,[role="button"]');
+      if (btn && !btn.closest?.('.html5-video-player,#movie_player,.ytmusic-player-bar,[data-testid="control-button-playpause"]')) {
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();

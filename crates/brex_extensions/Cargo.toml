@@ -1,0 +1,9 @@
+[package]
+name = "brex_extensions"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+brex_core = { path = "../brex_core" }
+brex_services = { path = "../brex_services" }
+url.workspace = true

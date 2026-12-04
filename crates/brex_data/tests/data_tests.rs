@@ -45,7 +45,7 @@ fn profile_data_manager_and_vault_roundtrip() {
     let protector = Arc::new(MockXorProtector);
     let vault = VaultStore::new(mgr.vault_path(), protector.clone());
     vault.save_or_update_credential("github.com", "alice", "s3cr3t");
-    vault.set_ai_key(AiProviderKind::OpenAi, Some("sk-test-123"));
+    vault.set_ai_key(AiProviderKind::OpenAi, Some("sk-test-123")).unwrap();
     vault.trust_agent(RememberedAgent {
         client_name: "ClaudeCode".into(),
         executable_path: r"C:\Tools\claude.exe".into(),
@@ -139,4 +139,52 @@ fn tab_item_loading_and_error_fields_are_backwards_compatible() {
     let restored: TabItem = serde_json::from_value(json_val).unwrap();
     assert!(!restored.is_loading);
     assert!(restored.load_error.is_none());
+}
+
+#[test]
+fn sqlite_schema_migration_and_backup_restore_preserve_legacy_json() {
+    use brex_core::models::Space;
+    use brex_data::sqlite::CURRENT_SCHEMA_VERSION;
+    use brex_data::stores::AtomicJsonStore;
+
+    let root = std::env::temp_dir().join(format!("brex_mig_{}", Uuid::new_v4()));
+    let prof = Profile::default();
+    let pdir = root.join("Profiles").join(prof.id.hyphenated().to_string());
+    std::fs::create_dir_all(&pdir).unwrap();
+
+    AtomicJsonStore::save(&root.join("profiles.json"), &vec![prof.clone()]).unwrap();
+    let mut sp = Space::new(prof.id, "Migrated Space");
+    sp.contrast_level = 9;
+    AtomicJsonStore::save(&pdir.join("spaces.json"), &vec![sp.clone()]).unwrap();
+    let mut tab = TabItem::new(sp.id, "https://example.org");
+    tab.title = "Migrated Tab".into();
+    AtomicJsonStore::save(&pdir.join("session.json"), &vec![tab.clone()]).unwrap();
+
+    // First initialization auto-migrates legacy JSON -> brexsearch.db & backs up legacy JSON
+    let mgr = ProfileDataManager::new(Some(root.clone()));
+    let db = mgr.db().expect("SQLite DB opened");
+    assert_eq!(db.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+    assert!(root.join("legacy_json_backup").join("profiles.json").is_file());
+
+    let loaded_snap = db.load_profile_snapshot(prof.id).unwrap().expect("migrated snapshot");
+    assert_eq!(loaded_snap.spaces[0].name, "Migrated Space");
+    assert_eq!(loaded_snap.spaces[0].contrast_level, 9);
+    assert_eq!(loaded_snap.tabs[0].url, "https://example.org");
+
+    let backup_file = root.join("backups").join("brex.bak.db");
+    mgr.backup_database(&backup_file).unwrap();
+    assert!(backup_file.is_file());
+
+    // Mutate DB then restore from backup
+    let mut empty_snap = loaded_snap.clone();
+    empty_snap.tabs.clear();
+    mgr.save_profile_snapshot(prof.id, &empty_snap);
+    assert!(db.load_profile_snapshot(prof.id).unwrap().unwrap().tabs.is_empty());
+
+    mgr.restore_database(&backup_file).unwrap();
+    let restored = db.load_profile_snapshot(prof.id).unwrap().unwrap();
+    assert_eq!(restored.tabs.len(), 1);
+    assert_eq!(restored.tabs[0].title, "Migrated Tab");
+
+    let _ = std::fs::remove_dir_all(&root);
 }

@@ -234,6 +234,12 @@ pub struct AppSettings {
     pub coding_agents_enabled: bool,
     pub test_bench_enabled: bool,
     pub opt_in_email_status: Option<String>,
+
+    // Member ID & Onboarding Persona
+    pub member_first_name: String,
+    pub member_age: String,
+    pub member_role: String,
+    pub member_id_number: String,
 }
 
 impl Default for AppSettings {
@@ -434,6 +440,10 @@ impl Default for AppSettings {
             coding_agents_enabled: false,
             test_bench_enabled: false,
             opt_in_email_status: None,
+            member_first_name: String::new(),
+            member_age: String::new(),
+            member_role: String::new(),
+            member_id_number: "020037".to_string(),
             split_opens_search: true,
             new_tab_opens_omnibox: false,
             sidebar_footer_home_bookmarks: false,

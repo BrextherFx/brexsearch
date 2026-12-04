@@ -1,0 +1,7 @@
+[package]
+name = "brex_downloads"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+uuid.workspace = true

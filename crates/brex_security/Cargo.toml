@@ -1,0 +1,9 @@
+[package]
+name = "brex_security"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+brex_core = { path = "../brex_core" }
+brex_data = { path = "../brex_data" }
+brex_win = { path = "../brex_win" }

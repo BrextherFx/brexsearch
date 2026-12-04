@@ -295,7 +295,68 @@ impl OmniboxRanker {
         deduped.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
         deduped.truncate(8);
 
-        // 6. Direct URL / Default Web Search (ranked above commands when not in '>' command mode)
+        let curated_sites: &[(&str, &str)] = &[
+            ("youtube.com", "YouTube"),
+            ("github.com", "GitHub"),
+            ("google.com", "Google"),
+            ("gmail.com", "Gmail"),
+            ("chatgpt.com", "ChatGPT"),
+            ("reddit.com", "Reddit"),
+            ("wikipedia.org", "Wikipedia"),
+            ("notion.so", "Notion"),
+            ("figma.com", "Figma"),
+            ("stackoverflow.com", "Stack Overflow"),
+            ("x.com", "X"),
+            ("linkedin.com", "LinkedIn"),
+        ];
+
+        // 6. Curated domain prefix autotype hints (when not already in local results)
+        let q_low = q.to_ascii_lowercase();
+        if q_low.len() >= 2 && !q_low.contains(' ') {
+            for (idx, &(domain, label)) in curated_sites.iter().enumerate() {
+                if domain.starts_with(&q_low) || label.to_ascii_lowercase().starts_with(&q_low) {
+                    let target = format!("https://www.{domain}");
+                    if !deduped.iter().any(|r| r.target.eq_ignore_ascii_case(&target) || r.target.eq_ignore_ascii_case(&format!("https://{domain}"))) {
+                        deduped.push(OmniboxSuggestion {
+                            kind: SuggestionKind::Visited,
+                            title: domain.to_string(),
+                            subtitle: label.to_string(),
+                            target,
+                            score: 62.0 - idx as f64,
+                            tab_id: None,
+                            command_id: None,
+                        });
+                    }
+                }
+            }
+        }
+
+        // 7. Live search engine autotype suggestions
+        if let Some(sugs) = engine_suggestions {
+            if !is_private_tab {
+                for (idx, sug) in sugs.iter().take(6).enumerate() {
+                    if sug.trim().is_empty() || sug.eq_ignore_ascii_case(q) {
+                        continue;
+                    }
+                    let url = UrlClassifier::build_search_url(
+                        settings.search_engine,
+                        sug,
+                        Some(&settings.custom_search_template),
+                    );
+                    deduped.push(OmniboxSuggestion {
+                        kind: SuggestionKind::Suggested,
+                        title: sug.clone(),
+                        subtitle: format!("Search suggestion · {}", settings.search_engine),
+                        target: url,
+                        score: 78.0 - (idx as f64 * 2.0),
+                        tab_id: None,
+                        command_id: None,
+                    });
+                }
+            }
+        }
+
+        // 8. Direct URL / Default Web Search (ranked cleanly so search or exact address stays at the top)
         if let Some(nav_url) = UrlClassifier::try_normalize_navigable_url(q, settings.try_https_first)
         {
             deduped.insert(
@@ -333,30 +394,7 @@ impl OmniboxRanker {
             deduped.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
         }
 
-        if let Some(sugs) = engine_suggestions {
-            if !is_private_tab {
-                for sug in sugs.iter().take(4) {
-                    if sug.trim().is_empty() || sug.eq_ignore_ascii_case(q) {
-                        continue;
-                    }
-                    let url = UrlClassifier::build_search_url(
-                        settings.search_engine,
-                        sug,
-                        Some(&settings.custom_search_template),
-                    );
-                    deduped.push(OmniboxSuggestion {
-                        kind: SuggestionKind::Suggested,
-                        title: sug.clone(),
-                        subtitle: format!("Suggested by {}", settings.search_engine),
-                        target: url,
-                        score: 4.0,
-                        tab_id: None,
-                        command_id: None,
-                    });
-                }
-            }
-        }
-
+        deduped.truncate(10);
         deduped
     }
 

@@ -1,101 +1,63 @@
-# BrexSearch
+# BrexSearch 2.0
 
-[![Version](https://img.shields.io/badge/version-1.0.36-3B82F6)](#)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6)](#)
-[![License: MIT](https://img.shields.io/badge/License-MIT-37B288.svg)](LICENSE)
+**BrexSearch 2.0** is a standalone, Chromium-powered native Windows desktop browser built with **Rust**, **Chromium Embedded Framework (CEF)**, **Win32/DWM**, **SQLite**, **React**, and **TypeScript**.
 
-A fast, native **Rust + Win32 + WebView2** browser for **Windows 10 & Windows 11 (x64)** — bringing Space/Profile isolation, OKLab color & `0–11` rotary contrast tuning, nestable Tab Groups, Better Meetings & Split Presets, Decks Studio, Shield tracker blocking, DPAPI vault security, and a built-in AI Assistant into a single ~10 MB executable.
-
----
+Unlike earlier v1.0.x builds that depended on Microsoft Edge WebView2, BrexSearch 2.0 bundles its own multi-process, hardware-accelerated Chromium runtime (`158.0.6+g23f1736+chromium-158.0.8127.89`) directly inside the application package.
 
 ## Highlights
 
-- **Single-Executable Native Rust Stack**
-  - Built directly on Win32 + DWM Acrylic/Mica backdrop + static-linked Edge WebView2 (`WebView2LoaderStatic`), with zero WinUI/XAML or Electron runtime overhead.
-  - Resizable from any border or corner down to `280×200` with responsive compact sidebar scaling and re-entrancy-safe modal drag/resize handling.
-  - Native Win32 rounded card clipping (`CreateRoundRectRgn` / `SetWindowRgn`) for live web pages and HTML5 video players alongside an `Edge to edge` toggle.
+- **Standalone Chromium Engine (`crates/brex_chromium`):** Uses CEF `bootstrap.exe` (`BrexSearch.exe`) + `BrexSearch.dll` (`RunWinMain`) with Chromium's Windows sandbox enabled across browser, GPU, utility, and renderer processes.
+- **Modular React + TypeScript Shell (`frontend/`):** Runs natively on the privileged `brex://app/` custom scheme, strictly separated from untrusted web pages (`window.brexChrome` vs. `window.brexPage`).
+- **Arc-Inspired Startup & 3D Holographic Member ID (`WelcomeModal`, `BrexMemberIdCard`):** 4-step first-run onboarding configuring look (`Midnight Dark` / `Daylight Frost` / `Horizon Blue`), workspace defaults, Privacy Shield & AI, followed by personalizing **First Name**, **Age**, and **Role** onto an interactive, pointer-tilting, flippable 3D frosted ID card (`Glacier Ice` & `Obsidian UV` finishes) accessible anytime from Home, Profiles, and Settings.
+- **Workspaces & Productivity:** Right-anchored OKLab `0–11` rotary Space contrast & color controller (`SpacesDialModal`), 8 paired swatches + custom colors, Auto/Dark/Light mode, interactive Split Views (2–4 panes with inline autotype search & draggable dividers), 4-column Sidebar Favorites grid + collapsible `Read Later` / custom folders, one-click Demo Workspace, Better Meetings (Call + Notes split pairing), and wide unclipped **Decks Studio** (`880px`) slide deck generator.
+- **AI Assistant & DPAPI Vault (`brex_services`, `brex_data`):** Built-in Local Offline Workspace Analyzer alongside Google Gemini, OpenAI, Anthropic Claude, OpenRouter, Ollama, and LM Studio with Windows DPAPI key encryption (`Saved in Vault` status badges & `Test` diagnostics) and unified Win32 message-loop UI wakeups.
+- **Privacy & Security (`crates/brex_security`):** Windows DPAPI encrypted vault (`vault.dat`), Windows Hello reveal gate, BrexSearch Shield tracker/ad domain blocker, click-tracker stripping, `Sec-GPC: 1`, HTTPS-First upgrades, per-profile/per-space/incognito `CefRequestContext` cookie isolation, and signed coding-agent Named Pipe access control.
+- **Relational SQLite Persistence (`crates/brex_data`):** Versioned WAL SQLite database (`brexsearch.db`) with automatic one-time migration and safety backup (`legacy_json_backup/`) from BrexSearch 1.0.36 JSON snapshots.
 
-- **Profiles (Spaces), Right-Side Color Popover & Dial to 11**
-  - Clean top-of-sidebar `[● Profile ⌄]` switcher, horizontal trackpad/wheel swipe switching, per-Profile Home Themes, per-Profile isolated AI chat history, and per-Profile cookie/sign-in boundaries (`SharesSignIns`).
-  - Clicking `[● Profile ⌄]` opens a smooth floating right-side popover beside the sidebar featuring an 8-swatch palette capsule, fluted `0–11` OKLab rotary dial with inset LCD readout and 60 FPS live preview, plus a one-click **Demo Sidebar** loader.
-  - **Link Rules (Air Traffic Control):** Rule editor (`contains` / `equals` / `starts with` / `ends with`) plus automatic inline suggestions when moving tabs between Profiles.
+## What's Changed, New & Fixed in v2.0
 
-- **Complete Arc/Dia-Style Sidebar & Workspace Organization**
-  - **Favorite Icon Grid (`.pin-grid`):** Chunky `3×2` rounded top tiles with optional unread badges.
-  - **Wide Pinned Rows (`.pin-row-card`):** Full-width pinned cards directly beneath the grid (`Pin as Wide Row`).
-  - **Collapsible Pin Folders & Live RSS Feeds:** Nested pin folders and polling Atom/RSS feeds.
-  - **Nestable Color-Tinted Tab Groups:** Drag-and-drop arbitrarily deep nested Tab Groups (`Q2 Planning` › `Design Review`) with cycle protection, `Live Work` badges (`PR`, `Issue`, `Notion`, `Figma`, `Doc`, `Linear`), and one-click `Organize Tabs` topic clustering.
+### New Features
+- **Chromium CEF Multi-Process Runtime:** Replaced WebView2 dependency with bundled Chromium `158` (`brex_chromium` + CMake C/C++ shim) supporting hardware acceleration, isolated `CefRequestContext` profiles/spaces, and full DevTools.
+- **React 19 + TypeScript + Vite UI Architecture (`frontend/`):** Replaced monolithic embedded HTML/JS/CSS with typed components (`features/tabs`, `spaces`, `profiles`, `bookmarks`, `history`, `downloads`, `passwords`, `settings`, `extensions`, `appearance`, `ai`, `decks`, `meetings`) and Zustand state synchronization.
+- **Arc-Style Onboarding & Interactive 3D Member ID Pass:** New first-run wizard collects theme, workflow, privacy/AI preferences, and lets users mint a live 3D holographic Member ID card with **First Name**, **Age**, and **Role** (Front & Back flip, `Glacier Ice` / `Obsidian UV` modes, home greeting pill, Settings & Profiles pass preview).
+- **Right-Side Theme & Space Color Studio:** Floating top-right `.space-popover` with aligned `0–11` notched rotary dial, 60fps Pointer Capture preview, custom hex color picker, and glass tint slider.
+- **Sidebar Organizer & Demo Workspace:** Compact 4-column Favorites grid, `Read Later` / custom Sidebar folders, `Save to Read Later` tab actions, bottom AI Assistant toggle, and `Load Demo Workspace`.
 
-- **Better Meetings, Split Presets & Decks Studio**
-  - Schedule meetings with a live topbar countdown pill (`Team Sync · 10m`) and one-click Call + Agenda/Notes Split View launch.
-  - Save and launch recurring multi-pane **Split Presets**.
-  - Turn active workspace tabs or any topic into multi-slide **Decks Studio** presentations with presenter notes and Markdown export.
+### Bug Fixes & Polish
+- **AI Assistant Key Persistence & Responsiveness:** Fixed DPAPI vault save/clear return handling and camelCase IPC key messages (`Saved in Vault` / `Needs Key`), added 350ms local-discovery timeout & fast built-in analyzer fallback (`Local`), stripped Gemini `"models/"` prefix normalization, and unified `CefPumpTick | Wake` in the Win32 loop so async replies never stall.
+- **Split View Rendering & Search Focus:** Normalized fractional Rust pane sizes (`[0.5, 0.5]`) into percentages so Split panes render evenly at 50/50 instead of collapsing; styled `.home-search-input` cleanly with transparent glass backdrop and made `.home-autotype-dropdown.dark` opaque (`#181b24`) to stop text bleed-through; focused inline Split pane inputs directly instead of blocking them with `OmniboxModal`.
+- **Autotype & Filename Classification:** Fixed `z-index` layering on `.home-composer-wrap` / `.home-autotype-dropdown` over quick tiles and ensured dot-containing tech terms (`next.js`, `vue.js`, `main.rs`) route to web search instead of DNS failure pages.
+- **Decks Studio & Chrome Layout:** Overrode `.modal-card` max-width clamp so `.deck-modal-card` opens at full `880px` without clipping the `Delete` control, deduplicated hovered link bubbles across live web frames (`!isLiveWebUrl`), and enforced `white-space: nowrap` on `.btn` controls across Settings, Extensions, Bookmarks, History, Downloads, and Passwords.
+- **Installer & Binary Hardening:** Bundle PE metadata, manifests, SHA-256 checksums, NSIS/Inno installer (`BrexSearchSetup-2.0.0-win-x64.exe`), and Defender clean verification via `scripts/build-release.ps1`.
 
-- **Built-in AI Assistant & DPAPI Encrypted Keys**
-  - Accessible directly from the topbar and sidebar footer with an inline **Provider & API Key** bar (`Local Built-in`, Google Gemini, OpenAI, Anthropic, OpenRouter, Ollama, LM Studio).
-  - Encrypted API key & credential storage via Windows **DPAPI** (`CryptProtectData`) + **Windows Hello** unlock verification.
-  - Streaming SSE/JSON support with a built-in `< 1s` on-device page & workspace analyzer fallback when running offline.
-  - Authenticode-verified Named Pipe bridge (`\\.\pipe\SearchAgent`) for external Coding Agents with user consent controls.
+## Quick Build (Windows 11/10 x64)
 
-- **Appearance, 22 Home Themes & Shield Privacy**
-  - Visual **Appearance** (`WINDOW` & `TABS`) settings: Left/Right/Top/Icons-Only layouts, edge hover reveal, `Frosted` / `Liquid` glass with `Transparency` & `Grain` sliders, scroll-progress tabs, and `GhostWhite` Light / `Midnight` Dark looks.
-  - **Home Page (`HomeNewTabView`):** Editorial greeting pill, `Ctrl+L` glass search bar, Recent/Favorites tiles, and a 22-theme gallery (`Northern Lights`, `Aurora Mesh`, `Alpine Dawn`, `Sakura Bloom`, `Deep Ocean`, `Cyberpunk Grid`, `Volcanic Ember`, `Golden Hour`, `Paper Editorial`, gradients, solids, and sticker packs).
-  - **Privacy & Migration:** Ad/tracker & YouTube telemetry blocker (`Shield`), click-tracker query stripping (`fbclid`, `gclid`, `msclkid`, etc.), `Sec-GPC: 1`, HTTPS-First, interactive `Site Veil` element hiding, per-site CSS (`Site Styles`), `Dusk` darkening, one-click Folder Sync, and full import from Chrome, Edge, Brave, Vivaldi, Opera, Arc (`StorableSidebar.json`), Firefox, Zen, HTML bookmarks, CSV passwords, and `.jsonlz4`.
-
----
-
-## Repository Structure
-
-```text
-BrexSearch/
-├── Cargo.toml                  # Workspace manifest (v1.0.29)
-├── LICENSE                     # MIT License
-├── README.md
-├── assets/icons/               # Application icons (.ico / .png)
-├── crates/
-│   ├── brex_core/              # Models, settings, OKLab color wash, Omnibox ranker, Shield & parsers
-│   ├── brex_data/              # Atomic JSON profile store, SQLite favicon cache, DPAPI vault, importers
-│   ├── brex_services/          # AI SSE/JSON client & offline analyzer, CRX3 extensions, RSS, sync, sleep
-│   ├── brex_win/               # Win32 DPAPI, Windows Hello, HotKeys, Authenticode, Named Pipes & scripts
-│   └── brex_app/               # Win32 main host, WebView2 multi-pane compositor, embedded UI & bridge
-├── dist/CHECKSUMS.txt          # SHA-256 digests for release binaries & installers
-└── installer/BrexSearchSetup.iss
-```
-
----
-
-## Prerequisites & Building from Source
-
-### Requirements
-- **Windows 10 or Windows 11 (x64)**
-- **Rust toolchain** (`rustup` stable MSVC, `x86_64-pc-windows-msvc`)
-- **Visual Studio C++ Build Tools / Windows 10+ SDK**
-- **Microsoft Edge WebView2 Runtime** (preinstalled on Windows 11; bundled evergreen bootstrapper on Windows 10)
-- **Inno Setup 6** *(optional, only needed to compile `BrexSearchSetup-*.exe`)*
-
-### Build & Test Commands
+Prerequisites: Rust (`rustc`), MSVC Build Tools / Windows SDK (`rc.exe`), CMake & Ninja (bundled or in `PATH`), Node.js & npm, and Inno Setup 6 (`ISCC.exe` for installer builds).
 
 ```powershell
-# Run all unit & integration tests across the workspace
+cd BrexSearch
+.\scripts\fetch-cef.ps1
+Push-Location frontend; npm install; npm run build; Pop-Location
 cargo test --workspace
-
-# Build optimized standalone executable (target\release\BrexSearch.exe)
-cargo build --release --workspace
+cargo build --release -p brex_app
 ```
 
-### Build Windows Installer (Optional)
+For full installer + portable ZIP packaging, run:
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\BrexSearchSetup.iss
+.\scripts\build-release.ps1
 ```
 
----
+## Documentation
 
-## Downloads
-Pre-built Windows x64 installers, portable ZIPs, standalone executables, and SHA-256 checksums are available on the [Releases](https://github.com/BrextherFx/brexsearch/releases) page.
-
----
-
-## License
-
-Licensed under the [MIT License](LICENSE).
+- [Architecture Overview](docs/ARCHITECTURE.md)
+- [Chromium / CEF Integration](docs/CHROMIUM_INTEGRATION.md)
+- [React & TypeScript Frontend](docs/FRONTEND.md)
+- [Rust & Win32 Backend](docs/BACKEND.md)
+- [Security & Isolation Model](docs/SECURITY.md)
+- [SQLite Schema & Migrations](docs/DATABASE.md)
+- [Build & Installer Guide](docs/BUILD.md)
+- [Testing & Verification](docs/TESTING.md)
+- [Feature Inventory](docs/FEATURES.md)
+- [Architecture Audit](docs/ARCHITECTURE_AUDIT.md)
+- [Roadmap](docs/ROADMAP.md)

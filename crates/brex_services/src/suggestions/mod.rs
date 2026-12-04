@@ -16,6 +16,7 @@ impl SearchSuggester {
     pub fn new() -> Self {
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(3))
+            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36")
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self { http }

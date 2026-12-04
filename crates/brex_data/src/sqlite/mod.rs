@@ -3,6 +3,9 @@ use std::path::{Path, PathBuf};
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 
+pub mod browser_db;
+pub use browser_db::{BrowserDatabase, CURRENT_SCHEMA_VERSION};
+
 pub struct FaviconDbStore {
     db_path: PathBuf,
 }

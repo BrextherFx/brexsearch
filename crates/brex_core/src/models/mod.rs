@@ -582,6 +582,10 @@ pub struct TabItem {
     #[serde(default)]
     pub is_loading: bool,
     #[serde(default)]
+    pub can_go_back: bool,
+    #[serde(default)]
+    pub can_go_forward: bool,
+    #[serde(default)]
     pub load_error: Option<String>,
 }
 
@@ -625,6 +629,8 @@ impl TabItem {
             session_storage_json: None,
             internal_page: internal,
             is_loading: false,
+            can_go_back: false,
+            can_go_forward: false,
             load_error: None,
         }
     }

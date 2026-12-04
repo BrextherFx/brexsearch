@@ -75,7 +75,7 @@ impl VaultStore {
                 last_used_utc: now,
             });
         }
-        self.persist_internal(&guard);
+        let _ = self.persist_internal(&guard);
     }
 
     pub fn remove_credential(&self, id: Uuid) -> bool {
@@ -84,7 +84,7 @@ impl VaultStore {
         guard.credentials.retain(|c| c.id != id);
         let removed = guard.credentials.len() < prev;
         if removed {
-            self.persist_internal(&guard);
+            let _ = self.persist_internal(&guard);
         }
         removed
     }
@@ -104,7 +104,7 @@ impl VaultStore {
                 guard.credentials.push(cloned);
             }
         }
-        self.persist_internal(&guard);
+        let _ = self.persist_internal(&guard);
     }
 
     pub fn get_ai_key(&self, provider: AiProviderKind) -> Option<String> {
@@ -116,9 +116,12 @@ impl VaultStore {
             .cloned()
     }
 
-    pub fn set_ai_key(&self, provider: AiProviderKind, api_key: Option<&str>) {
+    pub fn set_ai_key(&self, provider: AiProviderKind, api_key: Option<&str>) -> Result<(), String> {
         let mut guard = self.gate.lock().unwrap();
-        match api_key.map(str::trim).filter(|s| !s.is_empty()) {
+        let trimmed = api_key
+            .map(|s| s.trim().trim_matches(|c| c == '"' || c == '\''))
+            .filter(|s| !s.is_empty());
+        match trimmed {
             Some(k) => {
                 guard
                     .ai_api_keys
@@ -128,13 +131,13 @@ impl VaultStore {
                 guard.ai_api_keys.remove(provider.key_name());
             }
         }
-        self.persist_internal(&guard);
+        self.persist_internal(&guard)
     }
 
     pub fn forget_all_ai_keys(&self) {
         let mut guard = self.gate.lock().unwrap();
         guard.ai_api_keys.clear();
-        self.persist_internal(&guard);
+        let _ = self.persist_internal(&guard);
     }
 
     pub fn get_proxy_password(&self) -> Option<String> {
@@ -144,7 +147,7 @@ impl VaultStore {
     pub fn set_proxy_password(&self, password: Option<&str>) {
         let mut guard = self.gate.lock().unwrap();
         guard.proxy_password = password.filter(|s| !s.is_empty()).map(str::to_string);
-        self.persist_internal(&guard);
+        let _ = self.persist_internal(&guard);
     }
 
     pub fn get_trusted_agents(&self) -> Vec<RememberedAgent> {
@@ -159,7 +162,7 @@ impl VaultStore {
             .trusted_agents
             .retain(|a| !a.executable_path.eq_ignore_ascii_case(&agent.executable_path));
         guard.trusted_agents.push(agent);
-        self.persist_internal(&guard);
+        let _ = self.persist_internal(&guard);
     }
 
     pub fn forget_agent(&self, executable_path: &str) {
@@ -169,7 +172,7 @@ impl VaultStore {
             .trusted_agents
             .retain(|a| !a.executable_path.eq_ignore_ascii_case(executable_path));
         if guard.trusted_agents.len() < prev {
-            self.persist_internal(&guard);
+            let _ = self.persist_internal(&guard);
         }
     }
 
@@ -194,22 +197,27 @@ impl VaultStore {
         serde_json::from_slice(&plain).unwrap_or_default()
     }
 
-    fn persist_internal(&self, payload: &VaultPayload) {
+    fn persist_internal(&self, payload: &VaultPayload) -> Result<(), String> {
         if let Some(dir) = self.vault_path.parent() {
-            let _ = fs::create_dir_all(dir);
+            fs::create_dir_all(dir).map_err(|e| format!("Failed to create vault directory: {e}"))?;
         }
-        let Ok(plain) = serde_json::to_vec(payload) else {
-            return;
-        };
-        let Ok(protected) = self.protector.protect(&plain) else {
-            return;
-        };
-        let tmp = self.vault_path.with_extension(format!("tmp.{}", Uuid::new_v4().simple()));
-        if fs::write(&tmp, &protected).is_ok() {
-            if fs::rename(&tmp, &self.vault_path).is_err() {
-                let _ = fs::remove_file(&self.vault_path);
-                let _ = fs::rename(&tmp, &self.vault_path);
-            }
+        let plain =
+            serde_json::to_vec(payload).map_err(|e| format!("Failed to serialize vault: {e}"))?;
+        let protected = self
+            .protector
+            .protect(&plain)
+            .map_err(|e| format!("DPAPI encryption failed: {e}"))?;
+        let tmp = self
+            .vault_path
+            .with_extension(format!("tmp.{}", Uuid::new_v4().simple()));
+        fs::write(&tmp, &protected).map_err(|e| format!("Failed to write vault file: {e}"))?;
+        if let Err(err) = fs::rename(&tmp, &self.vault_path) {
+            let _ = fs::remove_file(&self.vault_path);
+            fs::rename(&tmp, &self.vault_path).map_err(|e| {
+                let _ = fs::remove_file(&tmp);
+                format!("Failed to commit vault file ({err}): {e}")
+            })?;
         }
+        Ok(())
     }
 }

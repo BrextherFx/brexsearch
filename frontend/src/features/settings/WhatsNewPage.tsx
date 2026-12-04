@@ -1,0 +1,44 @@
+import { Sparkles } from 'lucide-react';
+import { useBrowserStore } from '../../stores/browserStore';
+
+export function WhatsNewPage() {
+  const snapshot = useBrowserStore((s) => s.snapshot);
+  return (
+    <div className="internal-page">
+      <div style={{ maxWidth: 780, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <Sparkles size={24} style={{ color: 'var(--accent)' }} />
+          <h2 style={{ fontSize: 24, fontWeight: 700 }}>
+            What&apos;s New in BrexSearch {snapshot?.version || '2.0'}
+          </h2>
+        </div>
+
+        <div className="card-section">
+          <h3 style={{ fontSize: 15, fontWeight: 600 }}>Standalone Chromium (CEF) Engine</h3>
+          <p style={{ color: 'var(--text-secondary)' }}>
+            Powered directly by Chromium Embedded Framework (CEF) with hardware acceleration,
+            multi-process Chromium sandboxing, isolated profile &amp; space cookie stores, DevTools,
+            and zero dependency on installed system WebView2 or Edge runtimes.
+          </p>
+        </div>
+
+        <div className="card-section">
+          <h3 style={{ fontSize: 15, fontWeight: 600 }}>React + TypeScript Glass Shell</h3>
+          <p style={{ color: 'var(--text-secondary)' }}>
+            Complete modular UI rebuild with React, TypeScript, and Zustand running on the
+            privileged <code>brex://app/</code> origin, strictly isolated from external web content.
+          </p>
+        </div>
+
+        <div className="card-section">
+          <h3 style={{ fontSize: 15, fontWeight: 600 }}>OKLab Spaces, Split Views, AI &amp; Decks Studio</h3>
+          <p style={{ color: 'var(--text-secondary)' }}>
+            Continuous 0–11 rotary Space contrast tuning, 2–4 pane resizable Split Views,
+            Better Meetings call+notes pairing, DPAPI-protected Passwords &amp; AI keys,
+            Shield tracker blocking, Dusk page darkening, and built-in PDF / screenshot tools.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}

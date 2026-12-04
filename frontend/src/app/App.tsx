@@ -1,0 +1,214 @@
+import { useEffect, useRef } from 'react';
+import {
+  DevAndStyleBar,
+  FindBar,
+  ToastAndHoveredBubble,
+  UpdateReadyBanner,
+} from '../components/FloatingOverlays';
+import { ResizeHandles } from '../components/ResizeHandles';
+import { AiSidePanel } from '../features/ai/AiSidePanel';
+import { StageSurface } from '../features/appearance/StageSurface';
+import { TopBar } from '../features/appearance/TopBar';
+import { DecksStudioModal } from '../features/decks/DecksStudioModal';
+import {
+  ConsentModal,
+  DownloadsPopoverModal,
+  LinkRulesModal,
+  MainMenuModal,
+  ProfilesModal,
+  QuitConfirmModal,
+  SiteControlModal,
+  ThemesModal,
+} from '../features/extensions/SecondaryModals';
+import { MeetingsModal } from '../features/meetings/MeetingsModal';
+import { WelcomeModal } from '../features/settings/WelcomeModal';
+import { Sidebar } from '../features/spaces/Sidebar';
+import { SpacesDialModal } from '../features/spaces/SpacesDialModal';
+import { OmniboxModal } from '../features/tabs/OmniboxModal';
+import { PeekModal, SwitcherModal } from '../features/tabs/SwitcherAndPeekModals';
+import { TabContextMenu } from '../features/tabs/TabContextMenu';
+import { useLayoutGeometrySync } from '../hooks/useLayoutGeometrySync';
+import { attachHostBridge, postToHost } from '../services/ipc';
+import { useBrowserStore } from '../stores/browserStore';
+import { isLauncherMode } from '../utils/browser';
+
+export function App() {
+  const snapshot = useBrowserStore((s) => s.snapshot);
+  const modal = useBrowserStore((s) => s.modal);
+  const applyHostMessage = useBrowserStore((s) => s.applyHostMessage);
+  const closeAllModals = useBrowserStore((s) => s.closeAllModals);
+  const openModal = useBrowserStore((s) => s.openModal);
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const launcher = isLauncherMode();
+
+  useEffect(() => {
+    const detach = attachHostBridge(applyHostMessage);
+    postToHost({ type: 'ui_ready' });
+    return detach;
+  }, [applyHostMessage]);
+
+  // Apply native glass look & OKLab Space wash tokens to <html>
+  useEffect(() => {
+    if (!snapshot) return;
+    const s = snapshot.settings;
+    const isDark =
+      s.look === 'dark' ||
+      (s.look === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches !== false);
+    document.documentElement.dataset.look = isDark ? 'dark' : 'light';
+    document.documentElement.classList.toggle('reduce-motion', Boolean(s.reduceAnimations));
+
+    const wash = snapshot.resolvedWash || { startHex: '#151b26', endHex: '#0d1118', opacity: 0.94 };
+    const clearAmt = Math.max(0, Math.min(1, Number(s.glassClear ?? 0.35)));
+    const effOp = s.glassEnabled ? Math.max(0.22, Number(wash.opacity) * (1 - clearAmt * 0.62)) : 1.0;
+
+    const rs = document.documentElement.style;
+    rs.setProperty('--wash-a', wash.startHex);
+    rs.setProperty('--wash-b', wash.endHex);
+    rs.setProperty('--wash-op', String(effOp));
+    rs.setProperty('--sidebar-w', `${Math.max(176, Math.min(440, s.sidebarWidth || 232))}px`);
+    rs.setProperty('--sidepanel-w', `${Math.max(260, Math.min(540, s.sidePanelWidth || 340))}px`);
+  }, [snapshot]);
+
+  // Global keyboard shortcuts inside chrome shell
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (modal) {
+          e.preventDefault();
+          closeAllModals();
+        } else if (snapshot?.findBarOpen) {
+          e.preventDefault();
+          postToHost({ type: 'close_find_bar' });
+        }
+        return;
+      }
+
+      if (e.code === 'Space' && !modal) {
+        const tag = (document.activeElement as HTMLElement | null)?.tagName;
+        const isEditable =
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          (document.activeElement as HTMLElement | null)?.isContentEditable;
+        if (!isEditable) {
+          e.preventDefault();
+          postToHost({ type: 'space_play_pause' });
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modal, snapshot?.findBarOpen, closeAllModals]);
+
+  useEffect(() => {
+    if (launcher && modal !== 'omnibox') {
+      openModal('omnibox', { newTab: true });
+    }
+  }, [launcher, modal, openModal]);
+
+  useLayoutGeometrySync(snapshot, modal, stageRef);
+
+  const renderModal = () => {
+    switch (modal) {
+      case 'omnibox':
+        return <OmniboxModal />;
+      case 'switcher':
+        return <SwitcherModal />;
+      case 'spaces':
+        return <SpacesDialModal />;
+      case 'meetings':
+        return <MeetingsModal />;
+      case 'decks':
+        return <DecksStudioModal />;
+      case 'themes':
+        return <ThemesModal />;
+      case 'profiles':
+        return <ProfilesModal />;
+      case 'linkrules':
+        return <LinkRulesModal />;
+      case 'sitecontrol':
+        return <SiteControlModal />;
+      case 'downloads':
+        return <DownloadsPopoverModal />;
+      case 'peek':
+        return <PeekModal />;
+      case 'welcome':
+        return <WelcomeModal />;
+      case 'consent':
+        return <ConsentModal />;
+      case 'quit':
+        return <QuitConfirmModal />;
+      case 'mainmenu':
+        return <MainMenuModal />;
+      default:
+        return null;
+    }
+  };
+
+  if (launcher) {
+    return (
+      <>
+        <OmniboxModal />
+      </>
+    );
+  }
+
+  const sets = snapshot?.settings;
+  const layoutClass =
+    sets?.tabsLayout === 'right'
+      ? 'layout-right'
+      : sets?.tabsLayout === 'top'
+        ? 'layout-top'
+        : sets?.tabsLayout === 'icons'
+          ? 'layout-icons'
+          : 'layout-left';
+  const cardMode = Boolean(sets?.pageAsCard && (!snapshot?.isFullscreen || sets?.keepCardInFullScreen));
+  const folded = Boolean(snapshot?.sidebarFolded && !snapshot?.sidebarRevealed);
+
+  return (
+    <>
+      <div id="space-wash" />
+      <div
+        className="glass-grain"
+        style={{ opacity: sets?.glassEnabled ? Number(sets.glassGrain ?? 0.06) : 0 }}
+      />
+      <ResizeHandles />
+
+      {folded && (
+        <div
+          className={`edge-reveal-zone ${sets?.tabsLayout === 'right' ? 'right' : ''}`}
+          onMouseEnter={() => postToHost({ type: 'set_sidebar_revealed', revealed: true })}
+        />
+      )}
+
+      <div
+        className={[
+          'app-shell',
+          layoutClass,
+          sets?.liquidGlassTab ? 'liquid-glass-tabs' : '',
+          sets?.highContrastTabText ? 'high-contrast-tabs' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+      >
+        <Sidebar />
+
+        <div className={`workspace-col ${!cardMode ? 'edge-to-edge' : ''}`}>
+          <TopBar />
+          <UpdateReadyBanner />
+          <DevAndStyleBar />
+          <div className="main-body-row">
+            <StageSurface stageRef={stageRef} />
+            <AiSidePanel />
+          </div>
+        </div>
+      </div>
+
+      <FindBar />
+      <TabContextMenu />
+      <ToastAndHoveredBubble />
+      {renderModal()}
+    </>
+  );
+}

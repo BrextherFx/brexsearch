@@ -6,12 +6,17 @@
     backspaceBack: false,
     hoverBubble: true
   };
-  const post = (obj) => { try { window.chrome?.webview?.postMessage(JSON.stringify(obj)); } catch {} };
+  const post = (obj) => { try { window.brexPage?.postMessage(JSON.stringify(obj)); } catch {} };
   const isNavigable = (href) => /^https?:\/\//i.test(href || '');
   let lastHref = '';
   let pill = null;
 
+  const isTopFrame = (() => {
+    try { return window.self === window.top; } catch { return false; }
+  })();
+
   const ensurePill = () => {
+    if (!isTopFrame) return null;
     if (pill && document.documentElement.contains(pill)) return pill;
     pill = document.createElement('div');
     pill.id = '__brex_hover_pill';
@@ -41,11 +46,13 @@
   };
 
   const renderPill = (href) => {
+    if (!isTopFrame) return;
     if (!href || !window.__searchLinkHover.hoverBubble) {
       if (pill) pill.style.opacity = '0';
       return;
     }
     const el = ensurePill();
+    if (!el) return;
     el.textContent = href;
     el.style.opacity = '1';
   };

@@ -1,0 +1,8 @@
+[package]
+name = "brex_sync"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+brex_core = { path = "../brex_core" }
+brex_services = { path = "../brex_services" }

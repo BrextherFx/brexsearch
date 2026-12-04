@@ -1,6 +1,6 @@
 (() => {
   window.__search = window.__search || {};
-  const post = (obj) => { try { window.chrome?.webview?.postMessage(JSON.stringify(obj)); } catch {} };
+  const post = (obj) => { try { window.brexPage?.postMessage(JSON.stringify(obj)); } catch {} };
 
   const setNativeValue = (el, value) => {
     const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;

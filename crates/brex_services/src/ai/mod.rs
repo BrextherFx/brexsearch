@@ -70,14 +70,44 @@ impl AiClient {
         }
     }
 
+    fn format_provider_error(status: u16, raw_body: &str) -> String {
+        if let Ok(val) = serde_json::from_str::<Value>(raw_body.trim()) {
+            let err_obj = if let Some(arr) = val.as_array() {
+                arr.first().unwrap_or(&val)
+            } else {
+                &val
+            };
+            if let Some(msg) = err_obj
+                .get("error")
+                .and_then(|e| e.get("message"))
+                .and_then(|m| m.as_str())
+                .or_else(|| err_obj.get("message").and_then(|m| m.as_str()))
+            {
+                return format!("Provider error ({status}): {}", msg.trim());
+            }
+        }
+        let snippet: String = raw_body.trim().chars().take(240).collect();
+        if snippet.is_empty() {
+            format!("Provider returned HTTP {status}.")
+        } else {
+            format!("Provider returned HTTP {status}: {snippet}")
+        }
+    }
+
     pub async fn discover_local_models(
         &self,
         provider: AiProviderKind,
         local_server_url: Option<&str>,
     ) -> Vec<String> {
         let mut models = Vec::new();
+        let probe_dur = std::time::Duration::from_millis(350);
         if provider == AiProviderKind::Ollama {
-            if let Ok(resp) = self.http.get("http://127.0.0.1:11434/api/tags").send().await {
+            let fut = self
+                .http
+                .get("http://127.0.0.1:11434/api/tags")
+                .timeout(probe_dur)
+                .send();
+            if let Ok(Ok(resp)) = tokio::time::timeout(probe_dur, fut).await {
                 if resp.status().is_success() {
                     if let Ok(doc) = resp.json::<Value>().await {
                         if let Some(arr) = doc.get("models").and_then(|v| v.as_array()) {
@@ -93,7 +123,8 @@ impl AiClient {
         } else if matches!(provider, AiProviderKind::LmStudio | AiProviderKind::Local) {
             let base = Self::get_endpoint_base(provider, local_server_url);
             let url = format!("{}/models", base.trim_end_matches('/'));
-            if let Ok(resp) = self.http.get(url).send().await {
+            let fut = self.http.get(url).timeout(probe_dur).send();
+            if let Ok(Ok(resp)) = tokio::time::timeout(probe_dur, fut).await {
                 if resp.status().is_success() {
                     if let Ok(doc) = resp.json::<Value>().await {
                         if let Some(arr) = doc.get("data").and_then(|v| v.as_array()) {
@@ -108,6 +139,60 @@ impl AiClient {
             }
         }
         models
+    }
+
+    pub async fn test_connection(
+        &self,
+        provider: AiProviderKind,
+        api_key: Option<&str>,
+        model: &str,
+        local_endpoint: Option<&str>,
+    ) -> anyhow::Result<String> {
+        if matches!(
+            provider,
+            AiProviderKind::Ollama | AiProviderKind::LmStudio | AiProviderKind::Local
+        ) {
+            let discovered = self.discover_local_models(provider, local_endpoint).await;
+            if !discovered.is_empty() {
+                return Ok(format!(
+                    "Connected to {} ({} model{} ready: {}).",
+                    provider.display_name(),
+                    discovered.len(),
+                    if discovered.len() == 1 { "" } else { "s" },
+                    discovered[0]
+                ));
+            }
+            if provider == AiProviderKind::Local {
+                return Ok("Built-in Offline Analyzer ready (no local HTTP server running; offline page analysis active).".to_string());
+            }
+        }
+
+        let effective_model = if model.trim().is_empty() {
+            Self::get_default_model(provider)
+        } else {
+            model.trim()
+        };
+        let reply = self
+            .stream_chat(
+                provider,
+                api_key,
+                effective_model,
+                "Reply briefly with OK.",
+                &[AiChatMessage {
+                    role: "user".to_string(),
+                    content: "Reply OK.".to_string(),
+                }],
+                local_endpoint,
+                |_| {},
+            )
+            .await?;
+        if reply.trim().is_empty() {
+            bail!("{} connected but returned an empty test reply.", provider.display_name());
+        }
+        Ok(format!(
+            "{} connected cleanly (model: {effective_model}).",
+            provider.display_name()
+        ))
     }
 
     pub async fn stream_chat<F>(
@@ -146,23 +231,27 @@ impl AiClient {
             local_endpoint,
         )?;
         let req = if provider == AiProviderKind::Local {
-            req.timeout(std::time::Duration::from_millis(900))
+            req.timeout(std::time::Duration::from_millis(250))
         } else {
             req
         };
-        let mut resp = match req.send().await {
-            Ok(r) => r,
-            Err(e) => {
-                if provider == AiProviderKind::Local {
-                    return Ok(Self::local_offline_reply(messages));
+        let mut resp = if provider == AiProviderKind::Local {
+            match tokio::time::timeout(std::time::Duration::from_millis(300), req.send()).await {
+                Ok(Ok(r)) => r,
+                _ => return Ok(Self::local_offline_reply(messages)),
+            }
+        } else {
+            match req.send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    return Err(e).context("Failed to connect to AI provider");
                 }
-                return Err(e).context("Failed to connect to AI provider");
             }
         };
         if !resp.status().is_success() {
             let code = resp.status().as_u16();
             let err_body = resp.text().await.unwrap_or_default();
-            bail!("Provider returned {code}: {err_body}");
+            bail!("{}", Self::format_provider_error(code, &err_body));
         }
 
         let is_sse = resp
@@ -245,6 +334,26 @@ impl AiClient {
                 (body, q)
             } else {
                 (after_start.trim(), last_user)
+            }
+        } else if let Some(idx) = last_user.find("<PAGE_") {
+            if let Some(gt) = last_user[idx..].find('>') {
+                let tag = &last_user[idx + 1..idx + gt];
+                let close_tag = format!("</{tag}>");
+                let after_start = &last_user[idx + gt + 1..];
+                if let Some(end_idx) = after_start.find(&close_tag) {
+                    let body = after_start[..end_idx].trim();
+                    let rest = &after_start[end_idx + close_tag.len()..];
+                    let q = rest
+                        .split("My request is:")
+                        .nth(1)
+                        .unwrap_or(rest)
+                        .trim();
+                    (body, q)
+                } else {
+                    (after_start.trim(), last_user)
+                }
+            } else {
+                ("", last_user)
             }
         } else {
             ("", last_user)
@@ -365,10 +474,11 @@ impl AiClient {
                     .json(&body))
             }
             AiProviderKind::Gemini => {
+                let normalized_model = model.trim().strip_prefix("models/").unwrap_or(model.trim());
                 let encoded_model: String =
-                    url::form_urlencoded::byte_serialize(model.as_bytes()).collect();
+                    url::form_urlencoded::byte_serialize(normalized_model.as_bytes()).collect();
                 let encoded_key: String =
-                    url::form_urlencoded::byte_serialize(api_key.unwrap_or("").as_bytes())
+                    url::form_urlencoded::byte_serialize(api_key.unwrap_or("").trim().as_bytes())
                         .collect();
                 let url = format!(
                     "{base_trimmed}/models/{encoded_model}:streamGenerateContent?alt=sse&key={encoded_key}"

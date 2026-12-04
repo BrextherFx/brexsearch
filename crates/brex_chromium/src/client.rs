@@ -1,0 +1,871 @@
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, RwLock};
+
+use brex_core::models::{DownloadState, PermissionChoice};
+use brex_core::security::{ClickTrackerStripper, ShieldRuleEngine, UrlClassifier};
+use brex_ipc::{EngineEvent, WebPermissionKind};
+use cef::*;
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+use crate::app::{BREX_SHELL_ORIGIN, MSG_PAGE, MSG_SHELL};
+use crate::scheme::{MemoryResourceHandler, SharedAssetRegistry};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BrowserRole {
+    Shell,
+    Tab(Uuid),
+    Peek,
+    SidePanel,
+    Popup(isize),
+}
+
+#[derive(Debug, Clone)]
+pub struct SecurityPolicySnapshot {
+    pub shield_enabled: bool,
+    pub shield_disabled_hosts: Vec<String>,
+    pub strip_tracking_params: bool,
+    pub send_gpc: bool,
+    pub https_first: bool,
+    pub downloads_folder: PathBuf,
+    pub ask_where_to_save: bool,
+    pub allow_notifications_prompt: bool,
+}
+
+impl Default for SecurityPolicySnapshot {
+    fn default() -> Self {
+        let dl = std::env::var("USERPROFILE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| std::env::temp_dir())
+            .join("Downloads");
+        Self {
+            shield_enabled: true,
+            shield_disabled_hosts: Vec::new(),
+            strip_tracking_params: true,
+            send_gpc: true,
+            https_first: true,
+            downloads_folder: dl,
+            ask_where_to_save: false,
+            allow_notifications_prompt: true,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct SharedClientState {
+    pub event_tx: mpsc::UnboundedSender<EngineEvent>,
+    pub policy: Arc<RwLock<SecurityPolicySnapshot>>,
+    pub assets: SharedAssetRegistry,
+    pub browser_map: Arc<Mutex<HashMap<BrowserRole, Browser>>>,
+    pub role_by_id: Arc<Mutex<HashMap<i32, BrowserRole>>>,
+    pub pending_eval: Arc<Mutex<HashMap<(i32, i32), (Uuid, u64)>>>,
+    pub pending_capture: Arc<Mutex<HashMap<(i32, i32), Uuid>>>,
+    pub doc_urls: Arc<Mutex<HashMap<i32, String>>>,
+    pub tracked_urls: Arc<Mutex<HashSet<i32>>>,
+    pub download_uuids: Arc<Mutex<HashMap<u32, Uuid>>>,
+    pub wake_ui: Arc<dyn Fn() + Send + Sync>,
+    pub document_scripts: Arc<Vec<String>>,
+}
+
+impl SharedClientState {
+    pub fn emit(&self, ev: EngineEvent) {
+        let _ = self.event_tx.send(ev);
+        (self.wake_ui)();
+    }
+
+    pub fn lookup_role(&self, browser: &Browser) -> Option<BrowserRole> {
+        let id = browser.identifier();
+        self.role_by_id.lock().unwrap().get(&id).copied()
+    }
+}
+
+wrap_life_span_handler! {
+    pub struct BrexLifeSpanHandler {
+        role: BrowserRole,
+        state: SharedClientState,
+    }
+
+    impl LifeSpanHandler {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            if let Some(b) = browser {
+                let id = b.identifier();
+                self.state.role_by_id.lock().unwrap().insert(id, self.role);
+                self.state
+                    .browser_map
+                    .lock()
+                    .unwrap()
+                    .insert(self.role, b.clone());
+                self.state.emit(EngineEvent::WindowResized {
+                    width: 0,
+                    height: 0,
+                    maximized: false,
+                });
+            }
+        }
+
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            if let Some(b) = browser {
+                let id = b.identifier();
+                self.state.role_by_id.lock().unwrap().remove(&id);
+                self.state.doc_urls.lock().unwrap().remove(&id);
+                self.state.browser_map.lock().unwrap().remove(&self.role);
+            }
+        }
+
+        fn on_before_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _popup_id: i32,
+            target_url: Option<&CefString>,
+            _target_frame_name: Option<&CefString>,
+            _target_disposition: WindowOpenDisposition,
+            user_gesture: i32,
+            popup_features: Option<&PopupFeatures>,
+            _window_info: Option<&mut WindowInfo>,
+            _client: Option<&mut Option<Client>>,
+            _settings: Option<&mut cef::BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut i32>,
+        ) -> i32 {
+            let BrowserRole::Tab(tab_id) = self.role else {
+                // Disallow untrusted window.open popups from non-tab views (shell/peek)
+                return 1;
+            };
+            let url = target_url.map(|u| u.to_string()).unwrap_or_default();
+            let has_size = popup_features
+                .map(|f| f.width_set != 0 || f.height_set != 0)
+                .unwrap_or(false);
+            if !url.is_empty() {
+                self.state.emit(EngineEvent::NewWindowRequested {
+                    source_tab_id: tab_id,
+                    target_url: url,
+                    user_gesture: user_gesture != 0,
+                    has_custom_size: has_size,
+                });
+            }
+            // Cancel raw CEF popup creation; let BrexSearch controller route to new Tab or LittleWindow.
+            1
+        }
+    }
+}
+
+wrap_display_handler! {
+    pub struct BrexDisplayHandler {
+        role: BrowserRole,
+        state: SharedClientState,
+    }
+
+    impl DisplayHandler {
+        fn on_address_change(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            url: Option<&CefString>,
+        ) {
+            if frame.map(|f| f.is_main() != 0).unwrap_or(false) {
+                let url_str = url.map(|u| u.to_string()).unwrap_or_default();
+                if let Some(b) = browser {
+                    self.state.doc_urls.lock().unwrap().insert(b.identifier(), url_str.clone());
+                }
+                if let BrowserRole::Tab(tab_id) = self.role {
+                    self.state.emit(EngineEvent::TabAddressChanged {
+                        tab_id,
+                        url: url_str,
+                    });
+                }
+            }
+        }
+
+        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+            if let BrowserRole::Tab(tab_id) = self.role {
+                self.state.emit(EngineEvent::TabTitleChanged {
+                    tab_id,
+                    title: title.map(|t| t.to_string()).unwrap_or_default(),
+                });
+            }
+        }
+
+        fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, fullscreen: i32) {
+            if let BrowserRole::Tab(tab_id) = self.role {
+                self.state.emit(EngineEvent::FullscreenChanged {
+                    tab_id,
+                    fullscreen: fullscreen != 0,
+                });
+            }
+        }
+
+        fn on_console_message(
+            &self,
+            _browser: Option<&mut Browser>,
+            level: cef::LogSeverity,
+            message: Option<&CefString>,
+            source: Option<&CefString>,
+            line: i32,
+        ) -> i32 {
+            let msg = message.map(|m| m.to_string()).unwrap_or_default();
+            let src = source.map(|s| s.to_string()).unwrap_or_default();
+            if matches!(self.role, BrowserRole::Shell) {
+                eprintln!("[BrexShell CONSOLE {src}:{line}] {msg}");
+            }
+            0
+        }
+    }
+}
+
+wrap_load_handler! {
+    pub struct BrexLoadHandler {
+        role: BrowserRole,
+        state: SharedClientState,
+    }
+
+    impl LoadHandler {
+        fn on_loading_state_change(
+            &self,
+            browser: Option<&mut Browser>,
+            is_loading: i32,
+            can_go_back: i32,
+            can_go_forward: i32,
+        ) {
+            if let BrowserRole::Tab(tab_id) = self.role {
+                self.state.emit(EngineEvent::TabLoadingStateChanged {
+                    tab_id,
+                    is_loading: is_loading != 0,
+                    can_go_back: can_go_back != 0,
+                    can_go_forward: can_go_forward != 0,
+                });
+            }
+            let _ = browser;
+        }
+
+        fn on_load_start(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _transition_type: TransitionType,
+        ) {
+            if let BrowserRole::Tab(tab_id) = self.role {
+                if let Some(f) = frame {
+                    if f.is_main() != 0 {
+                        let url_str = CefString::from(&f.url()).to_string();
+                        self.state.emit(EngineEvent::TabNavigationStarting {
+                            tab_id,
+                            url: url_str,
+                            is_user_initiated: true,
+                            is_redirect: false,
+                        });
+                    }
+                }
+            }
+        }
+
+        fn on_load_end(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            http_status_code: i32,
+        ) {
+            let Some(f) = frame else { return; };
+            if f.is_main() == 0 {
+                return;
+            }
+            if matches!(self.role, BrowserRole::Shell) {
+                let url_str = CefString::from(&f.url()).to_string();
+                if url_str.starts_with(BREX_SHELL_ORIGIN) && http_status_code == 200 {
+                    self.state.emit(EngineEvent::ShellReady);
+                } else {
+                    eprintln!(
+                        "[BrexChromium] Shell failed to load expected origin ({BREX_SHELL_ORIGIN}); got url={url_str} status={http_status_code}"
+                    );
+                }
+                return;
+            }
+            if let BrowserRole::Tab(tab_id) = self.role {
+                let url_str = CefString::from(&f.url()).to_string();
+                if url_str.starts_with("http://") || url_str.starts_with("https://") {
+                    for src in self.state.document_scripts.iter() {
+                        f.execute_java_script(
+                            Some(&CefString::from(src.as_str())),
+                            Some(&CefString::from("brex://scripts/helper.js")),
+                            0,
+                        );
+                    }
+                }
+                self.state.emit(EngineEvent::TabNavigationCompleted {
+                    tab_id,
+                    url: url_str,
+                    http_status: http_status_code,
+                    error_code: None,
+                    error_text: None,
+                });
+            }
+        }
+
+        fn on_load_error(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            error_code: Errorcode,
+            error_text: Option<&CefString>,
+            failed_url: Option<&CefString>,
+        ) {
+            if !frame.map(|f| f.is_main() != 0).unwrap_or(false) {
+                return;
+            }
+            if matches!(self.role, BrowserRole::Shell) {
+                let u = failed_url.map(|s| s.to_string()).unwrap_or_default();
+                let t = error_text.map(|s| s.to_string()).unwrap_or_default();
+                eprintln!("[BrexChromium] Shell load error url={u} code={} text={t}", error_code.get_raw());
+                return;
+            }
+            if let BrowserRole::Tab(tab_id) = self.role {
+                self.state.emit(EngineEvent::TabNavigationCompleted {
+                    tab_id,
+                    url: failed_url.map(|u| u.to_string()).unwrap_or_default(),
+                    http_status: 0,
+                    error_code: Some(error_code.get_raw()),
+                    error_text: error_text.map(|t| t.to_string()),
+                });
+            }
+        }
+    }
+}
+
+wrap_resource_request_handler! {
+    pub struct BrexResourceRequestHandler {
+        role: BrowserRole,
+        state: SharedClientState,
+    }
+
+    impl ResourceRequestHandler {
+        fn on_before_resource_load(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            let Some(req) = request else {
+                return ReturnValue::CONTINUE;
+            };
+            let req_url = CefString::from(&req.url()).to_string();
+            let policy = self.state.policy.read().unwrap().clone();
+
+            if matches!(self.role, BrowserRole::Shell) {
+                // Shell origin strictly loads brex:// assets and local/https icons
+                return ReturnValue::CONTINUE;
+            }
+
+            let doc_url = browser
+                .and_then(|b| self.state.doc_urls.lock().unwrap().get(&b.identifier()).cloned())
+                .unwrap_or_default();
+            let doc_host = url::Url::parse(&doc_url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_string));
+
+            if ShieldRuleEngine::should_block_request(
+                &req_url,
+                doc_host.as_deref(),
+                policy.shield_enabled,
+                &policy.shield_disabled_hosts,
+            ) {
+                if let BrowserRole::Tab(tab_id) = self.role {
+                    self.state.emit(EngineEvent::BlockedTracker {
+                        tab_id,
+                        request_url: req_url,
+                    });
+                }
+                return ReturnValue::CANCEL;
+            }
+
+            if policy.strip_tracking_params {
+                let cleaned = ClickTrackerStripper::strip(&req_url);
+                if cleaned != req_url {
+                    req.set_url(Some(&CefString::from(cleaned.as_str())));
+                }
+            }
+
+            if policy.https_first && req.resource_type() == cef::ResourceType::MAIN_FRAME {
+                let current_u = CefString::from(&req.url()).to_string();
+                let upgraded = UrlClassifier::apply_https_first(&current_u, true);
+                if upgraded != current_u {
+                    req.set_url(Some(&CefString::from(upgraded.as_str())));
+                }
+            }
+
+            if policy.send_gpc {
+                req.set_header_by_name(
+                    Some(&CefString::from("Sec-GPC")),
+                    Some(&CefString::from("1")),
+                    1,
+                );
+            }
+
+            ReturnValue::CONTINUE
+        }
+
+        fn resource_handler(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+        ) -> Option<ResourceHandler> {
+            let url_str = request
+                .map(|r| CefString::from(&r.url()).to_string())
+                .unwrap_or_default();
+            if url_str.starts_with(BREX_SHELL_ORIGIN) {
+                let asset = self.state.assets.load(&url_str);
+                return Some(MemoryResourceHandler::new(
+                    std::sync::Arc::from(asset.bytes.into_boxed_slice()),
+                    std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+                    asset.mime_type,
+                    asset.status_code,
+                ));
+            }
+            None
+        }
+    }
+}
+
+wrap_request_handler! {
+    pub struct BrexRequestHandler {
+        role: BrowserRole,
+        state: SharedClientState,
+    }
+
+    impl RequestHandler {
+        fn resource_request_handler(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            _is_navigation: i32,
+            _is_download: i32,
+            _request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut i32>,
+        ) -> Option<ResourceRequestHandler> {
+            Some(BrexResourceRequestHandler::new(
+                self.role,
+                self.state.clone(),
+            ))
+        }
+    }
+}
+
+wrap_download_handler! {
+    pub struct BrexDownloadHandler {
+        state: SharedClientState,
+    }
+
+    impl DownloadHandler {
+        fn can_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            _url: Option<&CefString>,
+            _request_method: Option<&CefString>,
+        ) -> i32 {
+            1
+        }
+
+        fn on_before_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            download_item: Option<&mut DownloadItem>,
+            suggested_name: Option<&CefString>,
+            callback: Option<&mut BeforeDownloadCallback>,
+        ) -> i32 {
+            let Some(item) = download_item else { return 0; };
+            let Some(cb) = callback else { return 0; };
+            let name = brex_downloads::sanitize_download_filename(
+                &suggested_name
+                    .map(|s| s.to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "download.bin".to_string()),
+            );
+            let (folder, ask_dialog) = {
+                let p = self.state.policy.read().unwrap();
+                (p.downloads_folder.clone(), p.ask_where_to_save)
+            };
+            let _ = std::fs::create_dir_all(&folder);
+            let dest = brex_downloads::unique_destination_path(&folder, &name);
+            let dest_str = dest.to_string_lossy().into_owned();
+            let uuid = Uuid::new_v4();
+            self.state
+                .download_uuids
+                .lock()
+                .unwrap()
+                .insert(item.id(), uuid);
+
+            let url = CefString::from(&item.url()).to_string();
+            let total = item.total_bytes();
+            self.state.emit(EngineEvent::DownloadStarted {
+                download_id: uuid,
+                url,
+                file_name: dest
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&name)
+                    .to_string(),
+                destination_path: dest_str.clone(),
+                total_bytes: total,
+            });
+            cb.cont(
+                Some(&CefString::from(dest_str.as_str())),
+                if ask_dialog { 1 } else { 0 },
+            );
+            1
+        }
+
+        fn on_download_updated(
+            &self,
+            _browser: Option<&mut Browser>,
+            download_item: Option<&mut DownloadItem>,
+            _callback: Option<&mut DownloadItemCallback>,
+        ) {
+            let Some(item) = download_item else { return; };
+            let Some(&dl_uuid) = self.state.download_uuids.lock().unwrap().get(&item.id()) else {
+                return;
+            };
+            let state = if item.is_complete() != 0 {
+                DownloadState::Completed
+            } else if item.is_canceled() != 0 {
+                DownloadState::Cancelled
+            } else if item.is_interrupted() != 0 {
+                DownloadState::Failed
+            } else if item.is_paused() != 0 {
+                DownloadState::Paused
+            } else {
+                DownloadState::Downloading
+            };
+            self.state.emit(EngineEvent::DownloadUpdated {
+                download_id: dl_uuid,
+                received_bytes: item.received_bytes(),
+                total_bytes: item.total_bytes(),
+                speed_bps: item.current_speed(),
+                state,
+            });
+        }
+    }
+}
+
+wrap_find_handler! {
+    pub struct BrexFindHandler {
+        role: BrowserRole,
+        state: SharedClientState,
+    }
+
+    impl FindHandler {
+        fn on_find_result(
+            &self,
+            _browser: Option<&mut Browser>,
+            _identifier: i32,
+            count: i32,
+            _selection_rect: Option<&Rect>,
+            active_match_ordinal: i32,
+            _final_update: i32,
+        ) {
+            if let BrowserRole::Tab(tab_id) = self.role {
+                self.state.emit(EngineEvent::TabFindResult {
+                    tab_id,
+                    count,
+                    active_ordinal: active_match_ordinal,
+                });
+            }
+        }
+    }
+}
+
+wrap_keyboard_handler! {
+    pub struct BrexKeyboardHandler {
+        role: BrowserRole,
+        state: SharedClientState,
+    }
+
+    impl KeyboardHandler {
+        fn on_pre_key_event(
+            &self,
+            _browser: Option<&mut Browser>,
+            event: Option<&KeyEvent>,
+            _os_event: Option<&mut cef::sys::MSG>,
+            is_keyboard_shortcut: Option<&mut i32>,
+        ) -> i32 {
+            let Some(ev) = event else { return 0; };
+            if ev.type_ != KeyEventType::RAWKEYDOWN && ev.type_ != KeyEventType::KEYDOWN {
+                return 0;
+            }
+            const EVENTFLAG_SHIFT: u32 = 1 << 1;
+            const EVENTFLAG_CONTROL: u32 = 1 << 2;
+            const EVENTFLAG_ALT: u32 = 1 << 3;
+            let ctrl = (ev.modifiers & EVENTFLAG_CONTROL) != 0;
+            let shift = (ev.modifiers & EVENTFLAG_SHIFT) != 0;
+            let alt = (ev.modifiers & EVENTFLAG_ALT) != 0;
+            let vk = ev.windows_key_code as u32;
+            let hot_shortcut = vk == 0x7A // F11
+                || vk == 0x7B // F12
+                || vk == 0x1B // Esc
+                || (ctrl
+                    && ([
+                        b'L' as u32,
+                        b'T' as u32,
+                        b'N' as u32,
+                        b'W' as u32,
+                        b'K' as u32,
+                        b'F' as u32,
+                        b'R' as u32,
+                        b'S' as u32,
+                        b'M' as u32,
+                        b'D' as u32,
+                        b'A' as u32,
+                        b'P' as u32,
+                        b'Q' as u32,
+                        0xBC, // ,
+                        0x09, // Tab
+                        0x21, // PgUp
+                        0x22, // PgDn
+                    ]
+                    .contains(&vk)
+                        || (0x31..=0x38).contains(&vk)))
+                || (alt && (vk == 0x25 || vk == 0x27));
+            if hot_shortcut {
+                if let Some(is_sc) = is_keyboard_shortcut {
+                    *is_sc = 1;
+                }
+                self.state.emit(EngineEvent::AcceleratorPressed {
+                    vk_code: vk,
+                    ctrl,
+                    shift,
+                    alt,
+                    from_shell: matches!(self.role, BrowserRole::Shell),
+                });
+                return 1;
+            }
+            0
+        }
+    }
+}
+
+wrap_permission_handler! {
+    pub struct BrexPermissionHandler {
+        role: BrowserRole,
+        state: SharedClientState,
+    }
+
+    impl PermissionHandler {
+        fn on_request_media_access_permission(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
+            callback: Option<&mut MediaAccessCallback>,
+        ) -> i32 {
+            if let (BrowserRole::Tab(tab_id), Some(cb)) = (self.role, callback) {
+                let origin = requesting_origin.map(|o| o.to_string()).unwrap_or_default();
+                let kind = if (requested_permissions & 0x2) != 0 {
+                    WebPermissionKind::Camera
+                } else {
+                    WebPermissionKind::Microphone
+                };
+                self.state.emit(EngineEvent::PermissionDecisionNeeded {
+                    tab_id,
+                    origin,
+                    kind,
+                    default_choice: PermissionChoice::Allow,
+                });
+                cb.cont(requested_permissions);
+                return 1;
+            }
+            0
+        }
+
+        fn on_show_permission_prompt(
+            &self,
+            _browser: Option<&mut Browser>,
+            _prompt_id: u64,
+            requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
+            callback: Option<&mut PermissionPromptCallback>,
+        ) -> i32 {
+            if let (BrowserRole::Tab(tab_id), Some(cb)) = (self.role, callback) {
+                let origin = requesting_origin.map(|o| o.to_string()).unwrap_or_default();
+                let allow_notif = self.state.policy.read().unwrap().allow_notifications_prompt;
+                let choice = if !allow_notif && (requested_permissions & (1 << 5)) != 0 {
+                    cb.cont(PermissionRequestResult::DENY);
+                    PermissionChoice::Block
+                } else {
+                    cb.cont(PermissionRequestResult::ACCEPT);
+                    PermissionChoice::Allow
+                };
+                self.state.emit(EngineEvent::PermissionDecisionNeeded {
+                    tab_id,
+                    origin,
+                    kind: WebPermissionKind::Notifications,
+                    default_choice: choice,
+                });
+                return 1;
+            }
+            0
+        }
+    }
+}
+
+wrap_dev_tools_message_observer! {
+    pub struct BrexDevToolsObserver {
+        state: SharedClientState,
+    }
+
+    impl DevToolsMessageObserver {
+        fn on_dev_tools_method_result(
+            &self,
+            browser: Option<&mut Browser>,
+            message_id: i32,
+            success: i32,
+            result: Option<&[u8]>,
+        ) {
+            let Some(b) = browser else { return; };
+            let bid = b.identifier();
+            if let Some((tab_id, request_id)) =
+                self.state.pending_eval.lock().unwrap().remove(&(bid, message_id))
+            {
+                let res_json = if success != 0 {
+                    result.and_then(|bytes| String::from_utf8(bytes.to_vec()).ok())
+                } else {
+                    None
+                };
+                self.state.emit(EngineEvent::ScriptResult {
+                    tab_id,
+                    request_id,
+                    result_json: res_json,
+                });
+                return;
+            }
+            if let Some(tab_id) = self
+                .state
+                .pending_capture
+                .lock()
+                .unwrap()
+                .remove(&(bid, message_id))
+            {
+                if success != 0 {
+                    if let Some(raw) = result {
+                        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(raw) {
+                            if let Some(b64) = v.get("data").and_then(|x| x.as_str()) {
+                                if !b64.is_empty() {
+                                    self.state.emit(EngineEvent::PreviewCaptured {
+                                        tab_id,
+                                        data_url: format!("data:image/jpeg;base64,{b64}"),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+wrap_context_menu_handler! {
+    pub struct BrexContextMenuHandler {
+        role: BrowserRole,
+    }
+
+    impl ContextMenuHandler {
+        fn on_before_context_menu(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _params: Option<&mut ContextMenuParams>,
+            model: Option<&mut MenuModel>,
+        ) {
+            // Suppress Chromium's built-in Back/Forward/Print/View-Source popup inside UI chrome
+            // while leaving inspected Tab and DevTools Popup context menus intact.
+            if matches!(self.role, BrowserRole::Shell) {
+                if let Some(m) = model {
+                    let _ = m.clear();
+                }
+            }
+        }
+    }
+}
+
+wrap_client! {
+    pub struct BrexCefClient {
+        role: BrowserRole,
+        state: SharedClientState,
+    }
+
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(BrexLifeSpanHandler::new(self.role, self.state.clone()))
+        }
+
+        fn display_handler(&self) -> Option<DisplayHandler> {
+            Some(BrexDisplayHandler::new(self.role, self.state.clone()))
+        }
+
+        fn load_handler(&self) -> Option<LoadHandler> {
+            Some(BrexLoadHandler::new(self.role, self.state.clone()))
+        }
+
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(BrexRequestHandler::new(self.role, self.state.clone()))
+        }
+
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(BrexDownloadHandler::new(self.state.clone()))
+        }
+
+        fn find_handler(&self) -> Option<FindHandler> {
+            Some(BrexFindHandler::new(self.role, self.state.clone()))
+        }
+
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> {
+            Some(BrexKeyboardHandler::new(self.role, self.state.clone()))
+        }
+
+        fn permission_handler(&self) -> Option<PermissionHandler> {
+            Some(BrexPermissionHandler::new(self.role, self.state.clone()))
+        }
+
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
+            Some(BrexContextMenuHandler::new(self.role))
+        }
+
+        fn on_process_message_received(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _source_process: ProcessId,
+            message: Option<&mut ProcessMessage>,
+        ) -> i32 {
+            let Some(msg) = message else { return 0; };
+            let name = CefString::from(&msg.name()).to_string();
+            let payload = msg
+                .argument_list()
+                .map(|l| CefString::from(&l.string(0)).to_string())
+                .unwrap_or_default();
+
+            if name == MSG_SHELL && matches!(self.role, BrowserRole::Shell) {
+                let is_trusted_origin = frame
+                    .map(|f| CefString::from(&f.url()).to_string().starts_with(crate::app::BREX_SHELL_ORIGIN))
+                    .unwrap_or(false);
+                if is_trusted_origin {
+                    self.state.emit(EngineEvent::ShellMessage { raw_json: payload });
+                }
+                return 1;
+            }
+            if name == MSG_PAGE {
+                if let BrowserRole::Tab(tab_id) = self.role {
+                    self.state.emit(EngineEvent::PageMessage {
+                        tab_id,
+                        raw_json: payload,
+                    });
+                }
+                return 1;
+            }
+            0
+        }
+    }
+}

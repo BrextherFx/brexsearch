@@ -1,7 +1,7 @@
 (() => {
   if (window.__searchDrafts) return;
   window.__searchDrafts = true;
-  const post = (obj) => { try { window.chrome?.webview?.postMessage(JSON.stringify(obj)); } catch {} };
+  const post = (obj) => { try { window.brexPage?.postMessage(JSON.stringify(obj)); } catch {} };
 
   let dirty = false;
   const markDirty = (el) => {

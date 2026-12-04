@@ -4,12 +4,10 @@
 **/*.pdb
 
 # Packaged binary artifacts (installers & zips built locally into dist/)
-/dist/*.exe
-/dist/*.zip
-/dist/*.msi
+/dist/
+/publish/
 
-# Local internal docs & logs
-/docs/
+# Local logs
 *.log
 crash.log
 .DS_Store
@@ -19,3 +17,12 @@ desktop.ini
 # Editor / IDE directories
 .vscode/
 .idea/
+
+# Chromium / CEF local binary cache & frontend build outputs
+/third_party/cef/
+/frontend/node_modules/
+/frontend/dist/
+*.tsbuildinfo
+*.db
+*.db-wal
+*.db-shm

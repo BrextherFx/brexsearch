@@ -1,0 +1,2 @@
+[env]
+CEF_PATH = { value = "third_party/cef", relative = true }

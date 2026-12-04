@@ -1,7 +1,7 @@
 (() => {
   if (window.__searchMeetPip) return;
   window.__searchMeetPip = true;
-  const post = (obj) => { try { window.chrome?.webview?.postMessage(JSON.stringify(obj)); } catch {} };
+  const post = (obj) => { try { window.brexPage?.postMessage(JSON.stringify(obj)); } catch {} };
 
   const isCallPage = () => {
     const h = location.hostname.toLowerCase();

@@ -4,17 +4,21 @@ version.workspace = true
 edition.workspace = true
 build = "build.rs"
 
-[[bin]]
+[lib]
 name = "BrexSearch"
-path = "src/main.rs"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
 
 [dependencies]
 anyhow.workspace = true
-base64.workspace = true
+brex_browser = { path = "../brex_browser" }
+brex_chromium = { path = "../brex_chromium" }
 brex_core = { path = "../brex_core" }
 brex_data = { path = "../brex_data" }
+brex_ipc = { path = "../brex_ipc" }
 brex_services = { path = "../brex_services" }
 brex_win = { path = "../brex_win" }
+cef.workspace = true
 chrono.workspace = true
 html-escape.workspace = true
 rfd.workspace = true
@@ -23,7 +27,6 @@ serde_json.workspace = true
 tokio.workspace = true
 url.workspace = true
 uuid.workspace = true
-webview2-com.workspace = true
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",

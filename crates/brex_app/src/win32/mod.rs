@@ -39,6 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 pub const WM_APP_WAKE: u32 = WM_APP + 10;
 pub const WM_APP_CLOSE_SELF: u32 = WM_APP + 11;
 pub const TIMER_LIFECYCLE: usize = 1001;
+pub const TIMER_CEF_PUMP: usize = 1002;
 
 static CLASS_REG_MAIN: OnceLock<()> = OnceLock::new();
 static CLASS_REG_POPUP: OnceLock<()> = OnceLock::new();
@@ -55,6 +56,7 @@ pub type EventHandler = Arc<dyn Fn(WindowEvent)>;
 pub enum WindowEvent {
     Resized { width: i32, height: i32, maximized: bool },
     Wake,
+    CefPumpTick,
     LifecycleTick,
     Closing,
     PopupResized { hwnd: isize, width: i32, height: i32 },
@@ -76,10 +78,15 @@ pub fn create_main_window(
     handler: EventHandler,
 ) -> anyhow::Result<HWND> {
     let hinstance = unsafe { GetModuleHandleW(None)? };
+    let res_module = unsafe {
+        GetModuleHandleW(w!("BrexSearch.dll"))
+            .map(|m| m.into())
+            .unwrap_or_else(|_| hinstance.into())
+    };
 
     CLASS_REG_MAIN.get_or_init(|| unsafe {
         let bg = CreateSolidBrush(COLORREF(0x00171110));
-        let icon = LoadIconW(Some(hinstance.into()), PCWSTR(1 as *const u16))
+        let icon = LoadIconW(Some(res_module), PCWSTR(1 as *const u16))
             .unwrap_or_default();
         let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
         let wc = WNDCLASSEXW {
@@ -131,6 +138,7 @@ pub fn create_main_window(
 
     unsafe {
         let _ = SetTimer(Some(hwnd), TIMER_LIFECYCLE, 60_000, None);
+        let _ = SetTimer(Some(hwnd), TIMER_CEF_PUMP, 15, None);
         let _ = ShowWindow(hwnd, if start_max { SW_MAXIMIZE } else { SW_SHOW });
         let _ = SetWindowPos(
             hwnd,
@@ -433,7 +441,7 @@ unsafe extern "system" fn main_wnd_proc(
                     }
                 } else if !ud.is_fullscreen && !ud.is_popup {
                     // Preserve invisible Win11 exterior resize borders (left, right, bottom)
-                    // so dragging any edge works even when child WebView2 fills the client rect.
+                    // so dragging any edge works even when Chromium child panes fill the client rect.
                     let dpi = GetDpiForWindow(hwnd).max(96);
                     let pad = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
                     let fx = GetSystemMetricsForDpi(SM_CXFRAME, dpi) + pad;
@@ -515,6 +523,8 @@ unsafe extern "system" fn main_wnd_proc(
         WM_TIMER => {
             if wparam.0 == TIMER_LIFECYCLE {
                 (ud.handler)(WindowEvent::LifecycleTick);
+            } else if wparam.0 == TIMER_CEF_PUMP {
+                (ud.handler)(WindowEvent::CefPumpTick);
             }
             LRESULT(0)
         }

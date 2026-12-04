@@ -153,6 +153,7 @@ pub enum HostCommand {
         peek: Option<(String, RectSpec)>,
         side_panel: Option<(String, RectSpec)>,
         modal_hides_tabs: bool,
+        cutouts: Vec<RectSpec>,
     },
     FocusTab {
         tab_id: Uuid,
@@ -188,6 +189,16 @@ pub enum HostCommand {
         reply: oneshot::Sender<(bool, String)>,
     },
     ApplyDuskAllTabs,
+    CaptureTabScreenshot {
+        tab_id: Uuid,
+    },
+    TranslateTab {
+        tab_id: Uuid,
+        target_lang: String,
+    },
+    RefreshAiPageContext {
+        tab_id: Uuid,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -293,6 +304,7 @@ pub struct BrowserState {
     pub is_maximized: bool,
     pub stage_rect: RectSpec,
     pub pane_rects: HashMap<Uuid, RectSpec>,
+    pub shell_cutouts: Vec<RectSpec>,
     pub modal_hides_tabs: bool,
     pub last_page_snapshots: HashMap<Uuid, (String, String, String)>,
     pub tab_blocked_counts: HashMap<Uuid, u32>,
@@ -440,6 +452,7 @@ impl AppState {
                 height: 760,
             },
             pane_rects: HashMap::new(),
+            shell_cutouts: Vec::new(),
             modal_hides_tabs: false,
             last_page_snapshots: HashMap::new(),
             tab_blocked_counts: HashMap::new(),
@@ -683,6 +696,7 @@ impl AppState {
             "livePreviewDataUrl": if g.modal_open.is_some() { &g.live_preview_data_url } else { &None },
             "peekUrl": g.peek_url,
             "peekTitle": g.peek_title,
+            "modalOpen": g.modal_open,
             "findBarOpen": g.find_bar_open,
             "findQuery": g.find_query,
             "devBarOpen": g.dev_bar_open,
@@ -911,10 +925,8 @@ impl AppState {
                         t.title = "New Tab".to_string();
                     }
                     t.is_sleeping = false;
-                    if !Self::is_live_web_url(&target_url) {
-                        t.is_loading = false;
-                        t.load_error = None;
-                    }
+                    t.load_error = None;
+                    t.is_loading = Self::is_live_web_url(&target_url);
                     t.last_active_utc = Utc::now();
                     t.is_private
                 } else {
@@ -991,6 +1003,24 @@ impl AppState {
             if let Some(sp) = g.snapshot.spaces.iter().find(|s| s.id == space_id) {
                 g.active_profile_id = sp.profile_id;
             }
+            if let Some((snap_url, snap_title, snap_text)) = g.last_page_snapshots.get(&tab_id).cloned() {
+                g.ai_page_context_url = snap_url;
+                g.ai_page_context_title = snap_title;
+                g.ai_page_injection_warning =
+                    PromptInjectionDetector::contains_injection_attempt(&snap_text);
+                g.ai_page_text = snap_text;
+            } else {
+                let fallback_title = g
+                    .snapshot
+                    .tabs
+                    .get(pos)
+                    .map(|t| t.display_title().to_string())
+                    .unwrap_or_default();
+                g.ai_page_context_url = url.clone();
+                g.ai_page_context_title = fallback_title;
+                g.ai_page_text.clear();
+                g.ai_page_injection_warning = false;
+            }
             let profile_id = g.active_profile_id;
             Self::touch_recent(&mut g.recent_tab_history, tab_id);
             (space_id, profile_id, url, is_private, was_sleeping)
@@ -1009,6 +1039,7 @@ impl AppState {
                 is_private: load_info.3,
                 reload_from_origin: false,
             });
+            self.emit(HostCommand::RefreshAiPageContext { tab_id });
         }
         self.persist_snapshot();
         self.emit_layout_sync();
@@ -1366,12 +1397,14 @@ impl AppState {
             }
         }
 
+        let cutouts = g.shell_cutouts.clone();
         drop(g);
         self.emit(HostCommand::UpdateLayout {
             panes,
             peek,
             side_panel,
             modal_hides_tabs: modal_hides,
+            cutouts,
         });
     }
 
@@ -1401,8 +1434,8 @@ impl AppState {
         }
     }
 
-    /// Strictly isolated entry point for `window.chrome.webview.postMessage` from untrusted
-    /// webpage content (`pane_wv`). Privileged shell actions (AI keys, settings mutations,
+    /// Strictly isolated entry point for `window.brexPage.postMessage` from untrusted
+    /// webpage content. Privileged shell actions (AI keys, settings mutations,
     /// file dialogs, downloads, credential reveal) are intentionally unreachable here.
     pub fn handle_page_webview_message(self: &Arc<Self>, raw: &str, source_tab_id: Uuid) {
         let Ok(msg) = serde_json::from_str::<Value>(raw) else {
@@ -1621,6 +1654,14 @@ impl AppState {
                         }
                     }
                 }
+                if let Some(arr) = msg.get("cutouts").and_then(|v| v.as_array()) {
+                    g.shell_cutouts = arr
+                        .iter()
+                        .filter_map(|v| serde_json::from_value::<RectSpec>(v.clone()).ok())
+                        .collect();
+                } else {
+                    g.shell_cutouts.clear();
+                }
                 g.modal_hides_tabs = msg.get("modalOpen").and_then(|v| v.as_bool()).unwrap_or(false);
                 if g.modal_hides_tabs && g.modal_open.is_none() {
                     g.modal_open = Some("ui".to_string());
@@ -1762,16 +1803,29 @@ impl AppState {
                 }
             }
             "space_play_pause" => {
-                let live_tid = {
+                let (live_tid, is_active) = {
                     let g = self.inner.read().unwrap();
-                    g.active_tab_id.filter(|aid| {
+                    let active_live = g.active_tab_id.filter(|aid| {
                         g.snapshot
                             .tabs
                             .iter()
                             .find(|t| t.id == *aid)
                             .map(|t| Self::is_live_web_url(&t.url))
                             .unwrap_or(false)
-                    })
+                    });
+                    if let Some(aid) = active_live {
+                        (Some(aid), true)
+                    } else {
+                        let media_live = g.media_tab_id.filter(|mid| {
+                            g.snapshot
+                                .tabs
+                                .iter()
+                                .find(|t| t.id == *mid)
+                                .map(|t| Self::is_live_web_url(&t.url))
+                                .unwrap_or(false)
+                        });
+                        (media_live, false)
+                    }
                 };
                 if let Some(tid) = live_tid {
                     {
@@ -1782,9 +1836,11 @@ impl AppState {
                     }
                     self.emit(HostCommand::ExecuteTabScript {
                         tab_id: tid,
-                        script: "try{if(!window.__searchTogglePrimaryVideo?.()){const v=document.querySelector('video');if(v){v.paused?v.play().catch(()=>{}):v.pause();}}}catch{}".to_string(),
+                        script: "try{if(!window.__searchTogglePrimaryVideo?.()){const v=document.querySelector('video,audio');if(v){v.paused?v.play().catch(()=>{}):v.pause();}}}catch{}".to_string(),
                     });
-                    self.emit(HostCommand::FocusTab { tab_id: tid });
+                    if is_active {
+                        self.emit(HostCommand::FocusTab { tab_id: tid });
+                    }
                 }
             }
             "media_control" => {
@@ -2001,16 +2057,34 @@ impl AppState {
                 }
                 if !g.snapshot.pin_folders.iter().any(|f| f.space_id == sid && f.name == "Read Later") {
                     let mut pf = PinFolder::new(sid, "Read Later");
-                    pf.collapsed = true;
+                    pf.collapsed = false;
                     let fid = pf.id;
                     g.snapshot.pin_folders.push(pf);
-                    let mut saved = TabItem::new(sid, "https://news.ycombinator.com");
-                    saved.title = "Hacker News".to_string();
-                    saved.is_pinned = true;
-                    saved.pin_folder_id = Some(fid);
-                    g.snapshot.tabs.push(saved);
+                    for (t_title, t_url) in [
+                        ("Hacker News", "https://news.ycombinator.com"),
+                        ("Rust Programming Language", "https://www.rust-lang.org"),
+                    ] {
+                        let mut saved = TabItem::new(sid, t_url);
+                        saved.title = t_title.to_string();
+                        saved.is_pinned = true;
+                        saved.pin_folder_id = Some(fid);
+                        g.snapshot.tabs.push(saved);
+                    }
                 }
-                if !g.snapshot.tab_groups.iter().any(|gr| gr.name == "Road Trip" && gr.space_id == Some(sid)) {
+                // Prune any empty duplicate groups (e.g. legacy empty "Road Trip 0" entries)
+                let occupied_groups: std::collections::HashSet<Uuid> =
+                    g.snapshot.tabs.iter().filter_map(|t| t.group_id).collect();
+                let mut seen_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+                g.snapshot.tab_groups.retain(|gr| {
+                    let key = format!("{}:{}", gr.space_id.map(|s| s.to_string()).unwrap_or_default(), gr.name.to_ascii_lowercase());
+                    if occupied_groups.contains(&gr.id) {
+                        seen_names.insert(key);
+                        true
+                    } else {
+                        seen_names.insert(key)
+                    }
+                });
+                if !g.snapshot.tab_groups.iter().any(|gr| gr.name == "Road Trip" && (gr.space_id == Some(sid) || gr.space_id.is_none())) {
                     let mut grp = TabGroup::new("Road Trip");
                     grp.colour_hex = "#6366F1".to_string();
                     grp.space_id = Some(sid);
@@ -2201,6 +2275,136 @@ impl AppState {
                     self.emit(HostCommand::SyncChromeUi);
                 }
             }
+            "create_profile" => {
+                let name = msg
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("New Profile")
+                    .trim();
+                if !name.is_empty() {
+                    self.persist_all();
+                    let new_prof = Profile {
+                        id: Uuid::new_v4(),
+                        name: name.to_string(),
+                        home_bookmark_folder: None,
+                    };
+                    let mut seed_snap = self.data_manager.load_profile_snapshot(new_prof.id);
+                    if seed_snap.spaces.is_empty() {
+                        seed_snap.spaces.push(Space::new(new_prof.id, "Personal"));
+                    }
+                    let seed_space_id = seed_snap.spaces[0].id;
+                    self.data_manager.save_profile_snapshot(new_prof.id, &seed_snap);
+
+                    let old_tabs: Vec<Uuid>;
+                    {
+                        let mut g = self.inner.write().unwrap();
+                        old_tabs = g.snapshot.tabs.iter().map(|t| t.id).collect();
+                        g.profiles.push(new_prof.clone());
+                        g.active_profile_id = new_prof.id;
+                        g.snapshot = seed_snap;
+                        g.active_space_id = seed_space_id;
+                        g.active_tab_id = None;
+                        g.transient_toast = Some(format!("Switched to profile '{}'", new_prof.name));
+                    }
+                    for tid in old_tabs {
+                        self.emit(HostCommand::CloseTabWebView { tab_id: tid });
+                    }
+                    self.persist_all();
+                    self.emit_layout_sync();
+                    self.emit(HostCommand::SyncChromeUi);
+                }
+            }
+            "switch_profile" => {
+                if let Some(pid) = msg
+                    .get("profileId")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                {
+                    let already = self.inner.read().unwrap().active_profile_id == pid;
+                    let exists = self.inner.read().unwrap().profiles.iter().any(|p| p.id == pid);
+                    if exists && !already {
+                        self.persist_all();
+                        let next_snap = self.data_manager.load_profile_snapshot(pid);
+                        let next_space = next_snap
+                            .spaces
+                            .first()
+                            .map(|s| s.id)
+                            .unwrap_or_else(Uuid::new_v4);
+                        let next_active_tab = next_snap
+                            .tabs
+                            .iter()
+                            .find(|t| t.space_id == next_space)
+                            .or_else(|| next_snap.tabs.first())
+                            .map(|t| t.id);
+                        let next_tab_load = next_active_tab.and_then(|aid| {
+                            next_snap.tabs.iter().find(|t| t.id == aid).cloned()
+                        });
+
+                        let old_tabs: Vec<Uuid>;
+                        {
+                            let mut g = self.inner.write().unwrap();
+                            old_tabs = g.snapshot.tabs.iter().map(|t| t.id).collect();
+                            g.active_profile_id = pid;
+                            g.snapshot = next_snap;
+                            g.active_space_id = next_space;
+                            g.active_tab_id = next_active_tab;
+                            let pname = g
+                                .profiles
+                                .iter()
+                                .find(|p| p.id == pid)
+                                .map(|p| p.name.clone())
+                                .unwrap_or_else(|| "Profile".into());
+                            g.transient_toast = Some(format!("Profile: {pname}"));
+                        }
+                        for tid in old_tabs {
+                            self.emit(HostCommand::CloseTabWebView { tab_id: tid });
+                        }
+                        if let Some(t) = next_tab_load {
+                            if Self::is_live_web_url(&t.url) && !t.is_sleeping {
+                                self.emit(HostCommand::EnsureTabLoaded {
+                                    tab_id: t.id,
+                                    space_id: t.space_id,
+                                    profile_id: pid,
+                                    url: t.url,
+                                    is_private: t.is_private,
+                                    reload_from_origin: false,
+                                });
+                            }
+                        }
+                        self.emit_layout_sync();
+                        self.emit(HostCommand::SyncChromeUi);
+                    }
+                }
+            }
+            "delete_profile" => {
+                if let Some(pid) = msg
+                    .get("profileId")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                {
+                    let (can_del, was_active, fallback_pid) = {
+                        let g = self.inner.read().unwrap();
+                        let len = g.profiles.len();
+                        let was_act = g.active_profile_id == pid;
+                        let fb = g.profiles.iter().find(|p| p.id != pid).map(|p| p.id);
+                        (len > 1 && g.profiles.iter().any(|p| p.id == pid), was_act, fb)
+                    };
+                    if can_del {
+                        if was_active {
+                            if let Some(fb) = fallback_pid {
+                                self.handle_webview_message(
+                                    &json!({ "type": "switch_profile", "profileId": fb.to_string() }).to_string(),
+                                    None,
+                                );
+                            }
+                        }
+                        self.inner.write().unwrap().profiles.retain(|p| p.id != pid);
+                        self.data_manager.delete_profile_data(pid);
+                        self.persist_all();
+                        self.emit(HostCommand::SyncChromeUi);
+                    }
+                }
+            }
             "delete_space" => {
                 if let Some(sid) = msg.get("spaceId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
                     let mut closed = Vec::new();
@@ -2286,6 +2490,20 @@ impl AppState {
                             grp.parent_id = parent_id;
                         }
                     }
+                    drop(g);
+                    self.persist_snapshot();
+                    self.emit(HostCommand::SyncChromeUi);
+                }
+            }
+            "delete_group" => {
+                if let Some(gid) = msg.get("groupId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
+                    let mut g = self.inner.write().unwrap();
+                    for t in &mut g.snapshot.tabs {
+                        if t.group_id == Some(gid) {
+                            t.group_id = None;
+                        }
+                    }
+                    g.snapshot.tab_groups.retain(|gr| gr.id != gid && gr.parent_id != Some(gid));
                     drop(g);
                     self.persist_snapshot();
                     self.emit(HostCommand::SyncChromeUi);
@@ -2785,6 +3003,70 @@ impl AppState {
                     self.refresh_live_folder_async(fid);
                 }
             }
+            "delete_pin_folder" => {
+                if let Some(fid) = msg.get("folderId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
+                    let mut g = self.inner.write().unwrap();
+                    g.snapshot.tabs.retain(|t| t.pin_folder_id != Some(fid));
+                    g.snapshot.pin_folders.retain(|f| f.id != fid);
+                    drop(g);
+                    self.persist_snapshot();
+                    self.emit(HostCommand::SyncChromeUi);
+                }
+            }
+            "save_to_read_later" => {
+                let mut g = self.inner.write().unwrap();
+                let sid = g.active_space_id;
+                let active_copy = g
+                    .active_tab_id
+                    .and_then(|aid| g.snapshot.tabs.iter().find(|t| t.id == aid))
+                    .map(|t| (t.url.clone(), t.display_title().to_string()));
+                let url = msg
+                    .get("url")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .or_else(|| active_copy.as_ref().map(|x| x.0.clone()))
+                    .unwrap_or_default();
+                let title = msg
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .or_else(|| active_copy.as_ref().map(|x| x.1.clone()))
+                    .unwrap_or_else(|| "Saved Link".to_string());
+
+                if !url.trim().is_empty() {
+                    let fid = if let Some(existing) = g
+                        .snapshot
+                        .pin_folders
+                        .iter_mut()
+                        .find(|f| f.space_id == sid && f.name == "Read Later")
+                    {
+                        existing.collapsed = false;
+                        existing.id
+                    } else {
+                        let mut pf = PinFolder::new(sid, "Read Later");
+                        pf.collapsed = false;
+                        let id = pf.id;
+                        g.snapshot.pin_folders.push(pf);
+                        id
+                    };
+                    if !g
+                        .snapshot
+                        .tabs
+                        .iter()
+                        .any(|t| t.pin_folder_id == Some(fid) && t.url == url)
+                    {
+                        let mut item = TabItem::new(sid, &url);
+                        item.title = title;
+                        item.is_pinned = true;
+                        item.pin_folder_id = Some(fid);
+                        g.snapshot.tabs.push(item);
+                    }
+                    g.transient_toast = Some("Saved to Read Later folder".to_string());
+                    drop(g);
+                    self.persist_snapshot();
+                    self.emit(HostCommand::SyncChromeUi);
+                }
+            }
             "bookmark_toggle" => {
                 let (url, title) = {
                     let g = self.inner.read().unwrap();
@@ -3155,28 +3437,125 @@ impl AppState {
                 }
             }
             "save_ai_key" => {
-                if let (Some(provider_v), Some(key)) = (msg.get("provider"), msg.get("apiKey").and_then(|v| v.as_str())) {
-                    if let Ok(provider) = serde_json::from_value::<AiProviderKind>(provider_v.clone()) {
-                        let trimmed = key.trim();
-                        self.vault.set_ai_key(provider, if trimmed.is_empty() { None } else { Some(trimmed) });
-                        self.inner.write().unwrap().transient_toast = Some(if trimmed.is_empty() {
-                            format!("Cleared API key for {}", provider.display_name())
-                        } else {
-                            format!("{} API key saved encrypted in DPAPI vault", provider.display_name())
-                        });
-                        self.emit(HostCommand::SyncChromeUi);
+                let raw_prov = msg.get("provider").and_then(|v| v.as_str()).unwrap_or("");
+                let parsed_prov = msg
+                    .get("provider")
+                    .and_then(|v| serde_json::from_value::<AiProviderKind>(v.clone()).ok())
+                    .or_else(|| match raw_prov.trim().to_ascii_lowercase().as_str() {
+                        "local" => Some(AiProviderKind::Local),
+                        "anthropic" | "claude" => Some(AiProviderKind::Anthropic),
+                        "openai" => Some(AiProviderKind::OpenAi),
+                        "gemini" | "google" => Some(AiProviderKind::Gemini),
+                        "openrouter" => Some(AiProviderKind::OpenRouter),
+                        "ollama" => Some(AiProviderKind::Ollama),
+                        "lmstudio" | "lm_studio" => Some(AiProviderKind::LmStudio),
+                        _ => None,
+                    });
+                let key_opt = msg.get("apiKey").or_else(|| msg.get("key")).and_then(|v| v.as_str());
+                if let (Some(provider), Some(key)) = (parsed_prov, key_opt) {
+                    let trimmed = key.trim().trim_matches(|c| c == '"' || c == '\'');
+                    match self.vault.set_ai_key(
+                        provider,
+                        if trimmed.is_empty() { None } else { Some(trimmed) },
+                    ) {
+                        Ok(()) => {
+                            self.inner.write().unwrap().transient_toast = Some(if trimmed.is_empty() {
+                                format!("Cleared API key for {}", provider.display_name())
+                            } else {
+                                format!("{} API key saved encrypted in DPAPI vault", provider.display_name())
+                            });
+                        }
+                        Err(e) => {
+                            self.inner.write().unwrap().transient_toast = Some(format!(
+                                "Failed to save {} key: {e}",
+                                provider.display_name()
+                            ));
+                        }
                     }
+                    self.emit(HostCommand::SyncChromeUi);
+                } else {
+                    self.inner.write().unwrap().transient_toast =
+                        Some("Could not save API key: invalid AI provider selected.".to_string());
+                    self.emit(HostCommand::SyncChromeUi);
                 }
             }
             "remove_ai_key" => {
                 if let Some(provider_v) = msg.get("provider") {
                     if let Ok(provider) = serde_json::from_value::<AiProviderKind>(provider_v.clone()) {
-                        self.vault.set_ai_key(provider, None);
-                        self.inner.write().unwrap().transient_toast =
-                            Some(format!("Cleared API key for {}", provider.display_name()));
+                        match self.vault.set_ai_key(provider, None) {
+                            Ok(()) => {
+                                self.inner.write().unwrap().transient_toast =
+                                    Some(format!("Cleared API key for {}", provider.display_name()));
+                            }
+                            Err(e) => {
+                                self.inner.write().unwrap().transient_toast =
+                                    Some(format!("Failed to clear {} key: {e}", provider.display_name()));
+                            }
+                        }
                         self.emit(HostCommand::SyncChromeUi);
                     }
                 }
+            }
+            "set_ai_model" => {
+                let prov = msg
+                    .get("provider")
+                    .and_then(|v| serde_json::from_value::<AiProviderKind>(v.clone()).ok())
+                    .unwrap_or_else(|| self.inner.read().unwrap().settings.ai_provider);
+                let model = msg
+                    .get("model")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .unwrap_or("");
+                {
+                    let mut g = self.inner.write().unwrap();
+                    if model.is_empty() {
+                        g.settings.ai_selected_models.remove(prov.camel_name());
+                        g.settings.ai_selected_models.remove(prov.key_name());
+                    } else {
+                        g.settings
+                            .ai_selected_models
+                            .insert(prov.camel_name().to_string(), model.to_string());
+                    }
+                }
+                self.persist_settings();
+                self.emit(HostCommand::SyncChromeUi);
+            }
+            "test_ai_connection" => {
+                let (prov, model, local_ep) = {
+                    let g = self.inner.read().unwrap();
+                    let p = msg
+                        .get("provider")
+                        .and_then(|v| serde_json::from_value::<AiProviderKind>(v.clone()).ok())
+                        .unwrap_or(g.settings.ai_provider);
+                    let m = g
+                        .settings
+                        .ai_selected_models
+                        .get(p.camel_name())
+                        .or_else(|| g.settings.ai_selected_models.get(p.key_name()))
+                        .filter(|s| !s.trim().is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| AiClient::get_default_model(p).to_string());
+                    (p, m, g.settings.local_ai_server_url.clone())
+                };
+                let api_key = self.vault.get_ai_key(prov);
+                {
+                    let mut g = self.inner.write().unwrap();
+                    g.transient_toast = Some(format!("Testing {} connection...", prov.display_name()));
+                }
+                self.emit(HostCommand::SyncChromeUi);
+                let this = Arc::clone(self);
+                tokio::spawn(async move {
+                    let res = this
+                        .ai_client
+                        .test_connection(prov, api_key.as_deref(), &model, Some(&local_ep))
+                        .await;
+                    let msg_txt = match res {
+                        Ok(ok) => ok,
+                        Err(e) => format!("AI check failed: {e}"),
+                    };
+                    this.inner.write().unwrap().transient_toast = Some(msg_txt);
+                    this.emit(HostCommand::SyncChromeUi);
+                });
             }
             "ai_send" | "ai_summarize" => {
                 let summarize = msg_type == "ai_summarize";
@@ -3231,10 +3610,23 @@ impl AppState {
             }
             "open_side_panel" => {
                 let target = msg.get("url").and_then(|v| v.as_str()).unwrap_or("ai://assistant");
-                let mut g = self.inner.write().unwrap();
-                g.settings.show_side_panel = true;
-                g.settings.side_panel_current_url = Some(target.to_string());
-                drop(g);
+                let live_tab = {
+                    let mut g = self.inner.write().unwrap();
+                    g.settings.show_side_panel = true;
+                    g.settings.ai_enabled = true;
+                    g.settings.side_panel_current_url = Some(target.to_string());
+                    g.active_tab_id.filter(|aid| {
+                        g.snapshot
+                            .tabs
+                            .iter()
+                            .find(|t| t.id == *aid)
+                            .map(|t| Self::is_live_web_url(&t.url))
+                            .unwrap_or(false)
+                    })
+                };
+                if let Some(tid) = live_tab {
+                    self.emit(HostCommand::RefreshAiPageContext { tab_id: tid });
+                }
                 self.persist_settings();
                 self.emit_layout_sync();
                 self.emit(HostCommand::SyncChromeUi);
@@ -3571,6 +3963,28 @@ impl AppState {
                     });
                 }
                 self.emit(HostCommand::SyncChromeUi);
+            }
+            "capture_screenshot" => {
+                if let Some(tid) = self.inner.read().unwrap().active_tab_id {
+                    self.emit(HostCommand::CaptureTabScreenshot { tab_id: tid });
+                }
+            }
+            "translate_page" => {
+                let (tid, lang) = {
+                    let g = self.inner.read().unwrap();
+                    let req_lang = msg
+                        .get("targetLang")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| g.settings.translate_target_language.clone());
+                    (g.active_tab_id, req_lang)
+                };
+                if let Some(tab_id) = tid {
+                    self.emit(HostCommand::TranslateTab {
+                        tab_id,
+                        target_lang: lang,
+                    });
+                }
             }
             "clear_toast" => {
                 self.inner.write().unwrap().transient_toast = None;
@@ -4115,7 +4529,7 @@ impl AppState {
             }
         }
 
-        // Deep-sleep reclamation: close WebView2 renderer process for tabs sleeping > 15m (or > 8 on battery)
+        // Deep-sleep reclamation: close Chromium renderer process for tabs sleeping > 15m (or > 8 on battery)
         let deep_sleep_mins = if on_battery { 8 } else { 15 };
         let to_discard: Vec<Uuid> = {
             let ss = self.sleeping_since.read().unwrap();
@@ -4200,7 +4614,7 @@ impl AppState {
     }
 
     fn start_ai_turn(self: &Arc<Self>, prompt: String, summarize: bool) {
-        let (provider, model, local_ep, page_text, mut history) = {
+        let (provider, mut model, has_custom_model, local_ep, active_live_tab, mut page_text, mut history) = {
             let mut g = self.inner.write().unwrap();
             if g.ai_streaming {
                 return;
@@ -4209,13 +4623,25 @@ impl AppState {
                 return;
             }
             let prov = g.settings.ai_provider;
-            let model = g
+            let custom_m = g
                 .settings
                 .ai_selected_models
-                .get(prov.key_name())
-                .cloned()
-                .unwrap_or_else(|| AiClient::get_default_model(prov).to_string());
+                .get(prov.camel_name())
+                .or_else(|| g.settings.ai_selected_models.get(prov.key_name()))
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let has_custom = custom_m.is_some();
+            let model = custom_m.unwrap_or_else(|| AiClient::get_default_model(prov).to_string());
             let local_ep = g.settings.local_ai_server_url.clone();
+
+            let active_live = g.active_tab_id.filter(|aid| {
+                g.snapshot
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == *aid)
+                    .map(|t| Self::is_live_web_url(&t.url))
+                    .unwrap_or(false)
+            });
 
             let page_text = g
                 .active_tab_id
@@ -4236,19 +4662,65 @@ impl AppState {
             });
             g.ai_streaming = true;
             g.ai_stream_buffer.clear();
-            (prov, model, local_ep, page_text, g.ai_messages.clone())
+            (
+                prov,
+                model,
+                has_custom,
+                local_ep,
+                active_live,
+                page_text,
+                g.ai_messages.clone(),
+            )
         };
 
         self.emit(HostCommand::SyncChromeUi);
-        let api_key = self.vault.get_ai_key(provider);
-        let (sys_prompt, user_msg) =
-            PromptInjectionDetector::build_page_prompts(&page_text, &prompt, summarize);
-        if let Some(last) = history.last_mut() {
-            last.content = user_msg;
+        if let Some(tid) = active_live_tab {
+            self.emit(HostCommand::RefreshAiPageContext { tab_id: tid });
         }
+        let api_key = self.vault.get_ai_key(provider);
 
         let this = Arc::clone(self);
         tokio::spawn(async move {
+            // Give CEF a brief window to deliver fresh DOM text on live tabs or SPAs.
+            if let Some(tid) = active_live_tab {
+                if page_text.trim().is_empty() {
+                    for _ in 0..7 {
+                        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                        if let Some((_, _, fresh)) = this
+                            .inner
+                            .read()
+                            .unwrap()
+                            .last_page_snapshots
+                            .get(&tid)
+                            .cloned()
+                        {
+                            if !fresh.trim().is_empty() {
+                                page_text = fresh;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !has_custom_model
+                && matches!(provider, AiProviderKind::Ollama | AiProviderKind::LmStudio)
+            {
+                let discovered = this
+                    .ai_client
+                    .discover_local_models(provider, Some(&local_ep))
+                    .await;
+                if let Some(first_m) = discovered.first() {
+                    model = first_m.clone();
+                }
+            }
+
+            let (sys_prompt, user_msg) =
+                PromptInjectionDetector::build_page_prompts(&page_text, &prompt, summarize);
+            if let Some(last) = history.last_mut() {
+                last.content = user_msg;
+            }
+
             let res = this
                 .ai_client
                 .stream_chat(
@@ -4274,10 +4746,21 @@ impl AppState {
                     } else {
                         full
                     };
-                    g.ai_messages.push(AiChatMessage {
-                        role: "assistant".to_string(),
-                        content: answer,
-                    });
+                    if answer.trim().is_empty() {
+                        g.ai_messages.push(AiChatMessage {
+                            role: "assistant".to_string(),
+                            content: format!(
+                                "No text was returned by {} ({}). Check your API key, model name, or local server status.",
+                                provider.display_name(),
+                                model
+                            ),
+                        });
+                    } else {
+                        g.ai_messages.push(AiChatMessage {
+                            role: "assistant".to_string(),
+                            content: answer,
+                        });
+                    }
                 }
                 Err(e) => {
                     g.ai_messages.push(AiChatMessage {
@@ -5150,6 +5633,30 @@ mod tests {
             assert_eq!(g.snapshot.tab_groups[0].name, "Road Trip");
         }
 
+        // 4. Verify save_to_read_later & set_ai_model & quote-trimmed save_ai_key
+        app.handle_webview_message(
+            &json!({ "type": "save_ai_key", "provider": "openai", "apiKey": "  \"sk-test-quoted\"  " }).to_string(),
+            None,
+        );
+        assert_eq!(app.vault.get_ai_key(AiProviderKind::OpenAi).as_deref(), Some("sk-test-quoted"));
+        app.handle_webview_message(
+            &json!({ "type": "set_ai_model", "provider": "openAi", "model": "gpt-4.1-mini" }).to_string(),
+            None,
+        );
+        assert_eq!(
+            app.inner.read().unwrap().settings.ai_selected_models.get("openAi").map(String::as_str),
+            Some("gpt-4.1-mini")
+        );
+        app.handle_webview_message(
+            &json!({ "type": "save_to_read_later", "url": "https://docs.rs", "title": "Docs.rs" }).to_string(),
+            None,
+        );
+        {
+            let g = app.inner.read().unwrap();
+            let rl = g.snapshot.pin_folders.iter().find(|f| f.name == "Read Later").unwrap();
+            assert!(g.snapshot.tabs.iter().any(|t| t.pin_folder_id == Some(rl.id) && t.url == "https://docs.rs"));
+        }
+
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -5290,6 +5797,52 @@ mod tests {
         let state_cleared = app.compute_state_json();
         assert!(state_cleared["mediaPlayer"].is_null());
 
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_profile_create_switch_and_delete() {
+        let (app, dir) = temp_app();
+        let p1 = app.inner.read().unwrap().active_profile_id;
+
+        app.handle_webview_message(&json!({ "type": "create_profile", "name": "Studio" }).to_string(), None);
+        let p2 = app.inner.read().unwrap().active_profile_id;
+        assert_ne!(p1, p2);
+        assert_eq!(app.inner.read().unwrap().profiles.len(), 2);
+
+        app.handle_webview_message(&json!({ "type": "switch_profile", "profileId": p1.to_string() }).to_string(), None);
+        assert_eq!(app.inner.read().unwrap().active_profile_id, p1);
+
+        app.handle_webview_message(&json!({ "type": "delete_profile", "profileId": p2.to_string() }).to_string(), None);
+        assert_eq!(app.inner.read().unwrap().profiles.len(), 1);
+        assert_eq!(app.inner.read().unwrap().active_profile_id, p1);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_member_id_identity_settings_persist() {
+        let (app, dir) = temp_app();
+        app.handle_webview_message(
+            &json!({
+                "type": "update_settings",
+                "patch": {
+                    "welcomed": true,
+                    "memberFirstName": "Kai",
+                    "memberAge": "22",
+                    "memberRole": "Developer",
+                    "memberIdNumber": "020801"
+                }
+            })
+            .to_string(),
+            None,
+        );
+        let state = app.compute_state_json();
+        assert_eq!(state["settings"]["welcomed"], true);
+        assert_eq!(state["settings"]["memberFirstName"], "Kai");
+        assert_eq!(state["settings"]["memberAge"], "22");
+        assert_eq!(state["settings"]["memberRole"], "Developer");
+        assert_eq!(state["settings"]["memberIdNumber"], "020801");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -1,99 +1,208 @@
 use std::env;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn find_rc_exe() -> Option<PathBuf> {
-    if let Ok(path) = env::var("RC_EXE") {
-        let p = PathBuf::from(path);
-        if p.exists() {
-            return Some(p);
+fn find_profile_dir(out_dir: &Path) -> Option<PathBuf> {
+    out_dir
+        .ancestors()
+        .find(|p| p.file_name().and_then(|n| n.to_str()) == Some("build"))
+        .and_then(|b| b.parent())
+        .map(Path::to_path_buf)
+}
+
+fn copy_if_needed(src: &Path, dst: &Path) {
+    if !src.is_file() {
+        return;
+    }
+    let needs = match (fs::metadata(src), fs::metadata(dst)) {
+        (Ok(sm), Ok(dm)) => sm.len() != dm.len(),
+        (Ok(_), Err(_)) => true,
+        _ => false,
+    };
+    if needs {
+        if let Some(parent) = dst.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::copy(src, dst);
+    }
+}
+
+fn copy_dir_if_needed(src_dir: &Path, dst_dir: &Path) {
+    if !src_dir.is_dir() {
+        return;
+    }
+    let _ = fs::create_dir_all(dst_dir);
+    if let Ok(entries) = fs::read_dir(src_dir) {
+        for entry in entries.flatten() {
+            let sp = entry.path();
+            let dp = dst_dir.join(entry.file_name());
+            if sp.is_file() {
+                copy_if_needed(&sp, &dp);
+            }
         }
     }
-    let kits_root = PathBuf::from(r"C:\Program Files (x86)\Windows Kits\10\bin");
-    if let Ok(entries) = std::fs::read_dir(&kits_root) {
-        let mut versions: Vec<PathBuf> = entries
-            .filter_map(|e| e.ok().map(|x| x.path()))
-            .filter(|p| p.is_dir())
-            .collect();
-        versions.sort();
-        for dir in versions.into_iter().rev() {
-            let candidate = dir.join("x64").join("rc.exe");
-            if candidate.exists() {
-                return Some(candidate);
-            }
+}
+
+fn find_rc_exe() -> Option<PathBuf> {
+    let kits = Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
+    if !kits.is_dir() {
+        return None;
+    }
+    let mut versions: Vec<PathBuf> = fs::read_dir(kits)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    versions.sort();
+    versions.reverse();
+    for ver in versions {
+        let rc = ver.join("x64").join("rc.exe");
+        if rc.is_file() {
+            return Some(rc);
         }
     }
     None
 }
 
 fn main() {
-    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let repo_root = manifest_dir.parent().unwrap().parent().unwrap();
+    println!("cargo::rerun-if-changed=app.manifest");
+    println!("cargo::rerun-if-changed=../../assets/icons/Search.ico");
+    println!("cargo::rerun-if-changed=../../third_party/cef/bootstrap.exe");
+
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let repo_root = manifest_dir
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("workspace root");
+
     let ico_path = repo_root.join("assets").join("icons").join("Search.ico");
-    println!("cargo:rerun-if-changed={}", ico_path.display());
-    println!("cargo:rerun-if-changed=app.manifest");
+    let app_manifest = manifest_dir.join("app.manifest");
 
-    if let Some(rc) = find_rc_exe() {
-        let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
-        let rc_file = out_dir.join("brex.rc");
-        let res_file = out_dir.join("brex.res");
-        let app_manifest = manifest_dir.join("app.manifest");
-        let ico_escaped = ico_path.to_string_lossy().replace('\\', "\\\\");
-        let manifest_escaped = app_manifest.to_string_lossy().replace('\\', "\\\\");
+    // 1. Compile Search.ico + VERSIONINFO into BrexSearch.dll (cdylib only, avoids test runner conflicts)
+    let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "2.0.0".to_string());
+    let parts: Vec<u16> = version
+        .split('.')
+        .filter_map(|s| s.parse().ok())
+        .chain(std::iter::repeat(0))
+        .take(4)
+        .collect();
+    let v_commas = format!("{},{},{},{}", parts[0], parts[1], parts[2], parts[3]);
 
-        let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "1.0.0".to_string());
-        let mut parts = version.split('.');
-        let (maj, min, pat) = (
-            parts.next().unwrap_or("1"),
-            parts.next().unwrap_or("0"),
-            parts.next().unwrap_or("0"),
-        );
-        let file_version = format!("{maj},{min},{pat},0");
-        let version_escaped = version.replace('"', "");
-
-        let rc_content = format!(
-            "1 ICON \"{ico_escaped}\"\n1 24 \"{manifest_escaped}\"\n\
-             1 VERSIONINFO\n\
-             FILEVERSION {file_version}\n\
-             PRODUCTVERSION {file_version}\n\
-             FILEFLAGSMASK 0x3fL\n\
-             FILEFLAGS 0x0L\n\
-             FILEOS 0x40004L\n\
-             FILETYPE 0x1L\n\
-             FILESUBTYPE 0x0L\n\
-             BEGIN\n\
-               BLOCK \"StringFileInfo\"\n\
-               BEGIN\n\
-                 BLOCK \"040904b0\"\n\
-                 BEGIN\n\
-                   VALUE \"CompanyName\", \"BrexSearch Contributors\"\n\
-                   VALUE \"FileDescription\", \"BrexSearch Web Browser\"\n\
-                   VALUE \"FileVersion\", \"{version_escaped}\"\n\
-                   VALUE \"InternalName\", \"BrexSearch\"\n\
-                   VALUE \"LegalCopyright\", \"Copyright (C) 2026 BrexSearch Contributors (MIT)\"\n\
-                   VALUE \"OriginalFilename\", \"BrexSearch.exe\"\n\
-                   VALUE \"ProductName\", \"BrexSearch\"\n\
-                   VALUE \"ProductVersion\", \"{version_escaped}\"\n\
-                 END\n\
-               END\n\
-               BLOCK \"VarFileInfo\"\n\
-               BEGIN\n\
-                 VALUE \"Translation\", 0x409, 1200\n\
-               END\n\
-             END\n"
-        );
-        std::fs::write(&rc_file, rc_content).unwrap();
-
-        let status = Command::new(rc)
-            .arg("/nologo")
-            .arg("/fo")
-            .arg(&res_file)
-            .arg(&rc_file)
+    let rc_content = format!(
+        r#"#include <winres.h>
+1 ICON "{ico}"
+1 VERSIONINFO
+ FILEVERSION {v_commas}
+ PRODUCTVERSION {v_commas}
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS 0x40004L
+ FILETYPE 0x2L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "BrexSearch Contributors"
+            VALUE "FileDescription", "BrexSearch Chromium Engine Module"
+            VALUE "FileVersion", "{version}"
+            VALUE "InternalName", "BrexSearch"
+            VALUE "OriginalFilename", "BrexSearch.dll"
+            VALUE "ProductName", "BrexSearch"
+            VALUE "ProductVersion", "{version}"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+"#,
+        ico = ico_path.to_string_lossy().replace('\\', "\\\\")
+    );
+    let rc_path = out_dir.join("brex_app.rc");
+    let res_path = out_dir.join("brex_app.res");
+    let _ = fs::write(&rc_path, rc_content);
+    if let Some(rc_exe) = find_rc_exe() {
+        let status = Command::new(rc_exe)
+            .args(["/nologo", "/fo"])
+            .arg(&res_path)
+            .arg(&rc_path)
             .status();
+        if matches!(status, Ok(st) if st.success()) && res_path.is_file() {
+            println!("cargo::rustc-link-arg-cdylib={}", res_path.display());
+        }
+    }
 
-        if let Ok(s) = status {
-            if s.success() && res_file.exists() {
-                println!("cargo:rustc-link-arg-bins={}", res_file.display());
+    // 2. Stage Chromium's sandbox bootstrap executable, manifest, and CEF runtime beside BrexSearch.dll in target/<profile>/
+    if let Some(target_dir) = find_profile_dir(&out_dir) {
+        let cef_dir = env::var("CEF_PATH")
+            .map(PathBuf::from)
+            .map(|p| if p.is_absolute() { p } else { repo_root.join(p) })
+            .unwrap_or_else(|_| repo_root.join("third_party").join("cef"));
+        copy_if_needed(&cef_dir.join("bootstrap.exe"), &target_dir.join("BrexSearch.exe"));
+        copy_if_needed(&app_manifest, &target_dir.join("BrexSearch.exe.manifest"));
+        for file in [
+            "chrome_100_percent.pak",
+            "chrome_200_percent.pak",
+            "chrome_elf.dll",
+            "d3dcompiler_47.dll",
+            "dxcompiler.dll",
+            "icudtl.dat",
+            "libcef.dll",
+            "resources.pak",
+            "v8_context_snapshot.bin",
+            "vk_swiftshader.dll",
+            "vk_swiftshader_icd.json",
+            "vulkan-1.dll",
+        ] {
+            copy_if_needed(&cef_dir.join(file), &target_dir.join(file));
+        }
+        copy_dir_if_needed(&cef_dir.join("locales"), &target_dir.join("locales"));
+    }
+
+    // 3. Embed compiled Vite React shell bundle (`frontend/dist`) into OUT_DIR/frontend_assets.rs
+    let frontend_dist = repo_root.join("frontend").join("dist");
+    println!("cargo::rerun-if-changed={}", frontend_dist.display());
+    let mut entries_code = String::new();
+    collect_dist_assets(&frontend_dist, &frontend_dist, &mut entries_code);
+    let gen_rs = format!(
+        "pub fn resolve_frontend_asset(path: &str) -> Option<(&'static [u8], &'static str)> {{\n    match path {{\n{entries_code}        _ => None,\n    }}\n}}\n"
+    );
+    let _ = fs::write(out_dir.join("frontend_assets.rs"), gen_rs);
+}
+
+fn collect_dist_assets(base: &Path, dir: &Path, out: &mut String) {
+    let Ok(read) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = read.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for p in paths {
+        if p.is_dir() {
+            collect_dist_assets(base, &p, out);
+        } else if p.is_file() {
+            println!("cargo::rerun-if-changed={}", p.display());
+            if let Ok(rel) = p.strip_prefix(base) {
+                let url_path = format!("/{}", rel.to_string_lossy().replace('\\', "/"));
+                let mime = match p.extension().and_then(|e| e.to_str()).unwrap_or("") {
+                    "html" => "text/html",
+                    "js" | "mjs" => "application/javascript",
+                    "css" => "text/css",
+                    "svg" => "image/svg+xml",
+                    "png" => "image/png",
+                    "json" => "application/json",
+                    "woff2" => "font/woff2",
+                    _ => "application/octet-stream",
+                };
+                let abs = p.to_string_lossy().replace('\\', "\\\\");
+                out.push_str(&format!(
+                    "        {url_path:?} => Some((include_bytes!(\"{abs}\"), {mime:?})),\n"
+                ));
             }
         }
     }

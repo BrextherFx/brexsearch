@@ -1,6 +1,6 @@
 (() => {
   window.__search = window.__search || {};
-  const post = (obj) => { try { window.chrome?.webview?.postMessage(JSON.stringify(obj)); } catch {} };
+  const post = (obj) => { try { window.brexPage?.postMessage(JSON.stringify(obj)); } catch {} };
 
   const primaryMedia = () => {
     const list = [...document.querySelectorAll('video'), ...document.querySelectorAll('audio')];
@@ -59,7 +59,7 @@
 
     if (state !== lastState) {
       lastState = state;
-      try { window.chrome?.webview?.postMessage(state); } catch {}
+      try { window.brexPage?.postMessage(state); } catch {}
     }
   }, 1000);
 })();

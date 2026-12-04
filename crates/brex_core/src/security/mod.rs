@@ -320,6 +320,21 @@ impl UrlClassifier {
         });
 
         if local_re.is_match(trimmed) || host_re.is_match(trimmed) {
+            // Avoid navigating bare code/document/media names like "next.js", "main.py", "readme.md" as HTTPS websites
+            let has_path_or_port = trimmed.contains('/') || trimmed.contains(':');
+            if !has_path_or_port && !local_re.is_match(trimmed) {
+                let last_label = trimmed.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+                const NON_DOMAIN_EXTS: &[&str] = &[
+                    "js", "ts", "tsx", "jsx", "mjs", "cjs", "py", "rb", "php", "java", "c", "cpp",
+                    "h", "hpp", "cs", "css", "scss", "sass", "less", "html", "htm", "json", "yaml",
+                    "yml", "toml", "xml", "sql", "sh", "ps1", "bat", "cmd", "txt", "csv", "log",
+                    "pdf", "png", "jpg", "jpeg", "gif", "svg", "webp", "mp4", "mp3", "wav", "zip",
+                    "tar", "gz", "7z", "rar", "exe", "dll", "dmg", "apk", "ipa",
+                ];
+                if NON_DOMAIN_EXTS.contains(&last_label.as_str()) {
+                    return None;
+                }
+            }
             let host_only = trimmed.split('/').next()?.split(':').next()?;
             let scheme = if Self::is_local_host(host_only) || !https_first {
                 "http"

@@ -1,0 +1,739 @@
+use std::collections::{HashMap, HashSet};
+use std::ffi::c_void;
+use std::path::PathBuf;
+use std::sync::{
+    atomic::{AtomicI32, Ordering},
+    Arc, Mutex, RwLock,
+};
+
+use brex_ipc::{EngineCommand, EngineEvent, PaneLayoutSpec, RectBounds};
+use cef::{
+    browser_host_create_browser, request_context_create_context, Browser, BrowserSettings,
+    CefString, ImplBrowser, ImplBrowserHost, ImplFrame, ImplRequestContext, Rect, Registration,
+    RequestContext, RequestContextSettings, RuntimeStyle, WindowInfo,
+};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Gdi::{
+    CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF,
+};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetWindowRect, SetWindowPos, ShowWindow, HWND_BOTTOM, HWND_TOP, SWP_NOACTIVATE,
+    SW_HIDE, SW_SHOW,
+};
+
+use crate::app::{BREX_SCHEME, BREX_SHELL_HOST};
+use crate::client::{BrowserRole, BrexCefClient, BrexDevToolsObserver, SecurityPolicySnapshot, SharedClientState};
+use crate::scheme::{BrexSchemeFactory, SharedAssetRegistry};
+
+/// Manages live Chromium `Browser` instances parented as child Win32 HWNDs inside `hwnd_main`.
+pub struct ChromiumHost {
+    pub hwnd_main: HWND,
+    pub root_data_dir: PathBuf,
+    pub client_state: SharedClientState,
+    assets: SharedAssetRegistry,
+    request_contexts: HashMap<String, RequestContext>,
+    created_roles: HashSet<BrowserRole>,
+    last_rgn: HashMap<BrowserRole, (i32, i32, i32, Vec<[i32; 4]>)>,
+    next_cdp_id: AtomicI32,
+    devtools_attached: HashSet<i32>,
+    devtools_regs: Vec<Registration>,
+}
+
+impl ChromiumHost {
+    pub fn new(
+        hwnd_main: HWND,
+        root_data_dir: PathBuf,
+        assets: SharedAssetRegistry,
+        event_tx: mpsc::UnboundedSender<EngineEvent>,
+        wake_ui: Arc<dyn Fn() + Send + Sync>,
+        policy: Arc<RwLock<SecurityPolicySnapshot>>,
+        document_scripts: Arc<Vec<String>>,
+    ) -> Self {
+        let client_state = SharedClientState {
+            event_tx,
+            policy,
+            assets: assets.clone(),
+            browser_map: Arc::new(Mutex::new(HashMap::new())),
+            role_by_id: Arc::new(Mutex::new(HashMap::new())),
+            pending_eval: Arc::new(Mutex::new(HashMap::new())),
+            pending_capture: Arc::new(Mutex::new(HashMap::new())),
+            doc_urls: Arc::new(Mutex::new(HashMap::new())),
+            tracked_urls: Arc::new(Mutex::new(HashSet::new())),
+            download_uuids: Arc::new(Mutex::new(HashMap::new())),
+            wake_ui,
+            document_scripts,
+        };
+        let _ = std::fs::create_dir_all(&root_data_dir);
+        let clean_root = root_data_dir
+            .canonicalize()
+            .ok()
+            .map(|p| {
+                let s = p.to_string_lossy().into_owned();
+                PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s))
+            })
+            .unwrap_or(root_data_dir);
+        Self {
+            hwnd_main,
+            root_data_dir: clean_root,
+            client_state,
+            assets,
+            request_contexts: HashMap::new(),
+            created_roles: HashSet::new(),
+            last_rgn: HashMap::new(),
+            next_cdp_id: AtomicI32::new(100),
+            devtools_attached: HashSet::new(),
+            devtools_regs: Vec::new(),
+        }
+    }
+
+    fn client_rect(&self) -> (i32, i32) {
+        let mut r = RECT::default();
+        unsafe {
+            let _ = GetClientRect(self.hwnd_main, &mut r);
+        }
+        ((r.right - r.left).max(1), (r.bottom - r.top).max(1))
+    }
+
+    fn get_or_create_request_context(&mut self, storage_key: &str, is_private: bool) -> Option<RequestContext> {
+        let cache_key = if is_private {
+            format!("incognito::{storage_key}")
+        } else {
+            storage_key.to_string()
+        };
+        if let Some(ctx) = self.request_contexts.get(&cache_key) {
+            return Some(ctx.clone());
+        }
+        let mut settings = RequestContextSettings {
+            size: std::mem::size_of::<cef::sys::_cef_request_context_settings_t>(),
+            ..Default::default()
+        };
+        if !is_private {
+            let safe_dir: String = storage_key
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                .collect();
+            // Chrome's ProfileManager requires profile cache_path to be a direct child of root_cache_path
+            let dir = self.root_data_dir.join(safe_dir);
+            let _ = std::fs::create_dir_all(&dir);
+            let clean_dir = dir
+                .canonicalize()
+                .ok()
+                .map(|p| {
+                    let s = p.to_string_lossy().into_owned();
+                    s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+                })
+                .unwrap_or_else(|| dir.to_string_lossy().into_owned());
+            settings.cache_path = CefString::from(clean_dir.as_str());
+            settings.persist_session_cookies = 1;
+        }
+        let ctx = request_context_create_context(Some(&settings), None)?;
+        let mut factory = BrexSchemeFactory::new(self.assets.clone());
+        let _ = ctx.register_scheme_handler_factory(
+            Some(&CefString::from(BREX_SCHEME)),
+            Some(&CefString::from(BREX_SHELL_HOST)),
+            Some(&mut factory),
+        );
+        self.request_contexts.insert(cache_key, ctx.clone());
+        Some(ctx)
+    }
+
+    fn spawn_child_browser(
+        &mut self,
+        role: BrowserRole,
+        url: &str,
+        bounds: RectBounds,
+        storage_key: Option<&str>,
+        is_private: bool,
+    ) {
+        if self.created_roles.contains(&role) {
+            return;
+        }
+        self.created_roles.insert(role);
+
+        let parent_handle: cef::sys::cef_window_handle_t =
+            unsafe { std::mem::transmute(self.hwnd_main.0) };
+        let cef_rect = Rect {
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width.max(1),
+            height: bounds.height.max(1),
+        };
+        let mut win_info = WindowInfo::default().set_as_child(parent_handle, &cef_rect);
+        win_info.runtime_style = RuntimeStyle::ALLOY;
+
+        let mut browser_settings = BrowserSettings {
+            size: std::mem::size_of::<cef::sys::_cef_browser_settings_t>(),
+            ..Default::default()
+        };
+        let mut client = BrexCefClient::new(role, self.client_state.clone());
+        let mut ctx_opt = storage_key
+            .and_then(|k| self.get_or_create_request_context(k, is_private));
+
+        browser_host_create_browser(
+            Some(&win_info),
+            Some(&mut client),
+            Some(&CefString::from(url)),
+            Some(&mut browser_settings),
+            None,
+            ctx_opt.as_mut(),
+        );
+    }
+
+    fn browser_for(&self, role: BrowserRole) -> Option<Browser> {
+        self.client_state.browser_map.lock().unwrap().get(&role).cloned()
+    }
+
+    fn child_hwnd(browser: &Browser) -> Option<HWND> {
+        let host = browser.host()?;
+        let raw = host.window_handle();
+        let ptr = raw.0;
+        if ptr.is_null() {
+            None
+        } else {
+            Some(HWND(ptr as *mut c_void))
+        }
+    }
+
+    unsafe fn apply_card_rgn(
+        hwnd: HWND,
+        width: i32,
+        height: i32,
+        radius_px: i32,
+        holes: &[[i32; 4]],
+    ) {
+        if (radius_px > 0 || !holes.is_empty()) && width > 20 && height > 20 {
+            let rgn = if radius_px > 0 {
+                let d = radius_px * 2;
+                CreateRoundRectRgn(0, 0, width + 1, height + 1, d, d)
+            } else {
+                CreateRectRgn(0, 0, width, height)
+            };
+            if rgn.0.is_null() {
+                return;
+            }
+            for &[l, t, r, b] in holes {
+                let hole = CreateRoundRectRgn(l, t, r + 1, b + 1, 24, 24);
+                if !hole.0.is_null() {
+                    let _ = CombineRgn(Some(rgn), Some(rgn), Some(hole), RGN_DIFF);
+                    let _ = DeleteObject(hole.into());
+                }
+            }
+            if SetWindowRgn(hwnd, Some(rgn), true) == 0 {
+                let _ = DeleteObject(rgn.into());
+            }
+        } else {
+            let _ = SetWindowRgn(hwnd, None, true);
+        }
+    }
+
+    pub fn initialize_shell(&mut self, shell_url: &str) {
+        let (w, h) = self.client_rect();
+        self.spawn_child_browser(
+            BrowserRole::Shell,
+            shell_url,
+            RectBounds {
+                x: 0,
+                y: 0,
+                width: w,
+                height: h,
+            },
+            None,
+            false,
+        );
+    }
+
+    pub fn resize_shell(&self, width: i32, height: i32) {
+        if let Some(shell) = self.browser_for(BrowserRole::Shell) {
+            if let Some(hwnd) = Self::child_hwnd(&shell) {
+                unsafe {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_BOTTOM),
+                        0,
+                        0,
+                        width.max(1),
+                        height.max(1),
+                        SWP_NOACTIVATE,
+                    );
+                }
+            }
+            if let Some(h) = shell.host() {
+                h.was_resized();
+            }
+        }
+    }
+
+    pub fn execute_command(&mut self, cmd: EngineCommand) {
+        match cmd {
+            EngineCommand::InitializeShell { shell_url } => {
+                self.initialize_shell(&shell_url);
+            }
+            EngineCommand::PushShellState { payload_json } => {
+                if let Some(shell) = self.browser_for(BrowserRole::Shell) {
+                    if let Some(frame) = shell.main_frame() {
+                        let js = format!("window.__brexOnHostMessage?.({payload_json});");
+                        frame.execute_java_script(
+                            Some(&CefString::from(js.as_str())),
+                            Some(&CefString::from("brex://app/ipc")),
+                            0,
+                        );
+                    }
+                }
+            }
+            EngineCommand::DeliverOmniboxResults { request_id, results } => {
+                let json = serde_json::json!({
+                    "type": "omnibox_results",
+                    "requestId": request_id,
+                    "results": results,
+                })
+                .to_string();
+                self.execute_command(EngineCommand::PushShellState { payload_json: json });
+            }
+            EngineCommand::EnsureTab {
+                tab_id,
+                profile_id,
+                space_id,
+                storage_key,
+                is_private,
+                url,
+                reload_from_origin,
+            } => {
+                let role = BrowserRole::Tab(tab_id);
+                if let Some(b) = self.browser_for(role) {
+                    if let Some(frame) = b.main_frame() {
+                        let cur = CefString::from(&frame.url()).to_string();
+                        if cur != url {
+                            frame.load_url(Some(&CefString::from(url.as_str())));
+                        } else if reload_from_origin {
+                            b.reload_ignore_cache();
+                        }
+                    }
+                } else {
+                    let _ = (profile_id, space_id);
+                    let (w, h) = self.client_rect();
+                    self.spawn_child_browser(
+                        role,
+                        &url,
+                        RectBounds {
+                            x: 240,
+                            y: 44,
+                            width: (w - 240).max(200),
+                            height: (h - 44).max(200),
+                        },
+                        Some(&storage_key),
+                        is_private,
+                    );
+                }
+            }
+            EngineCommand::CloseTab { tab_id } | EngineCommand::SuspendTab { tab_id } => {
+                let role = BrowserRole::Tab(tab_id);
+                self.created_roles.remove(&role);
+                self.last_rgn.remove(&role);
+                if let Some(b) = self.browser_for(role) {
+                    if let Some(h) = b.host() {
+                        h.close_browser(1);
+                    }
+                }
+            }
+            EngineCommand::ResumeTab { .. } => {}
+            EngineCommand::NavigateTab {
+                tab_id,
+                url,
+                ignore_cache,
+            } => {
+                if let Some(b) = self.browser_for(BrowserRole::Tab(tab_id)) {
+                    if let Some(f) = b.main_frame() {
+                        f.load_url(Some(&CefString::from(url.as_str())));
+                    } else if ignore_cache {
+                        b.reload_ignore_cache();
+                    }
+                }
+            }
+            EngineCommand::GoBack { tab_id } => {
+                if let Some(b) = self.browser_for(BrowserRole::Tab(tab_id)) {
+                    if b.can_go_back() != 0 {
+                        b.go_back();
+                    }
+                }
+            }
+            EngineCommand::GoForward { tab_id } => {
+                if let Some(b) = self.browser_for(BrowserRole::Tab(tab_id)) {
+                    if b.can_go_forward() != 0 {
+                        b.go_forward();
+                    }
+                }
+            }
+            EngineCommand::Reload {
+                tab_id,
+                ignore_cache,
+            } => {
+                if let Some(b) = self.browser_for(BrowserRole::Tab(tab_id)) {
+                    if ignore_cache {
+                        b.reload_ignore_cache();
+                    } else {
+                        b.reload();
+                    }
+                }
+            }
+            EngineCommand::Stop { tab_id } => {
+                if let Some(b) = self.browser_for(BrowserRole::Tab(tab_id)) {
+                    b.stop_load();
+                }
+            }
+            EngineCommand::SetMuted { tab_id, muted } => {
+                if let Some(b) = self.browser_for(BrowserRole::Tab(tab_id)) {
+                    if let Some(h) = b.host() {
+                        h.set_audio_muted(if muted { 1 } else { 0 });
+                    }
+                }
+            }
+            EngineCommand::SetZoom { tab_id, zoom } => {
+                if let Some(b) = self.browser_for(BrowserRole::Tab(tab_id)) {
+                    if let Some(h) = b.host() {
+                        // CEF zoom_level uses log(zoom) / log(1.2), so zoom=1.0 -> 0.0
+                        let level = if zoom > 0.05 { zoom.ln() / 1.2f64.ln() } else { 0.0 };
+                        h.set_zoom_level(level);
+                    }
+                }
+            }
+            EngineCommand::FindInPage {
+                tab_id,
+                query,
+                forward,
+                reset,
+            } => {
+                if let Some(b) = self.browser_for(BrowserRole::Tab(tab_id)) {
+                    if let Some(h) = b.host() {
+                        if query.is_empty() {
+                            h.stop_finding(1);
+                        } else {
+                            h.find(
+                                Some(&CefString::from(query.as_str())),
+                                if forward { 1 } else { 0 },
+                                0,
+                                if reset { 0 } else { 1 },
+                            );
+                        }
+                    }
+                }
+            }
+            EngineCommand::ExecuteScript { tab_id, script } => {
+                if let Some(b) = self.browser_for(BrowserRole::Tab(tab_id)) {
+                    if let Some(f) = b.main_frame() {
+                        f.execute_java_script(
+                            Some(&CefString::from(script.as_str())),
+                            Some(&CefString::from("brex://scripts/eval.js")),
+                            0,
+                        );
+                    }
+                }
+            }
+            EngineCommand::EvaluateScript {
+                tab_id,
+                request_id,
+                script,
+            } => {
+                if let Some(b) = self.browser_for(BrowserRole::Tab(tab_id)) {
+                    let bid = b.identifier();
+                    if let Some(h) = b.host() {
+                        if !self.devtools_attached.contains(&bid) {
+                            let mut obs = BrexDevToolsObserver::new(self.client_state.clone());
+                            if let Some(reg) = h.add_dev_tools_message_observer(Some(&mut obs)) {
+                                self.devtools_regs.push(reg);
+                            }
+                            self.devtools_attached.insert(bid);
+                        }
+                        let msg_id = self.next_cdp_id.fetch_add(1, Ordering::SeqCst);
+                        self.client_state
+                            .pending_eval
+                            .lock()
+                            .unwrap()
+                            .insert((bid, msg_id), (tab_id, request_id));
+                        let payload = serde_json::json!({
+                            "id": msg_id,
+                            "method": "Runtime.evaluate",
+                            "params": {
+                                "expression": script,
+                                "returnByValue": true,
+                                "awaitPromise": true
+                            }
+                        })
+                        .to_string();
+                        let _ = h.send_dev_tools_message(Some(payload.as_bytes()));
+                    }
+                }
+            }
+            EngineCommand::OpenDevTools {
+                tab_id,
+                inspect_x,
+                inspect_y,
+            } => {
+                if let Some(b) = self.browser_for(BrowserRole::Tab(tab_id)) {
+                    if let Some(h) = b.host() {
+                        let mut mr = RECT::default();
+                        unsafe {
+                            let _ = GetWindowRect(self.hwnd_main, &mut mr);
+                        }
+                        let main_w = (mr.right - mr.left).max(960);
+                        let main_h = (mr.bottom - mr.top).max(640);
+                        let dw = (main_w / 2).clamp(560, 880);
+                        let dh = (main_h - 86).clamp(480, 920);
+                        let dx = (mr.right - dw - 24).max(mr.left + 80);
+                        let dy = mr.top + 52;
+                        let parent_handle: cef::sys::cef_window_handle_t =
+                            unsafe { std::mem::transmute(self.hwnd_main.0) };
+                        let mut wi =
+                            WindowInfo::default().set_as_popup(parent_handle, "BrexSearch DevTools");
+                        wi.bounds = Rect {
+                            x: dx,
+                            y: dy,
+                            width: dw,
+                            height: dh,
+                        };
+                        let mut bs = BrowserSettings::default();
+                        let mut client = BrexCefClient::new(
+                            BrowserRole::Popup(self.hwnd_main.0 as isize),
+                            self.client_state.clone(),
+                        );
+                        let pt = cef::Point {
+                            x: inspect_x.unwrap_or(0),
+                            y: inspect_y.unwrap_or(0),
+                        };
+                        h.show_dev_tools(Some(&wi), Some(&mut client), Some(&mut bs), Some(&pt));
+                    }
+                }
+            }
+            EngineCommand::PrintTab { tab_id } => {
+                if let Some(b) = self.browser_for(BrowserRole::Tab(tab_id)) {
+                    if let Some(h) = b.host() {
+                        h.print();
+                    }
+                }
+            }
+            EngineCommand::ExportPdf { tab_id, dest_path } => {
+                if let Some(b) = self.browser_for(BrowserRole::Tab(tab_id)) {
+                    if let Some(h) = b.host() {
+                        let pdf_settings = cef::PdfPrintSettings {
+                            size: std::mem::size_of::<cef::sys::_cef_pdf_print_settings_t>(),
+                            print_background: 1,
+                            ..Default::default()
+                        };
+                        h.print_to_pdf(
+                            Some(&CefString::from(dest_path.as_str())),
+                            Some(&pdf_settings),
+                            None,
+                        );
+                    }
+                }
+            }
+            EngineCommand::FocusTab { tab_id } => {
+                if let Some(b) = self.browser_for(BrowserRole::Tab(tab_id)) {
+                    if let Some(h) = b.host() {
+                        h.set_focus(1);
+                    }
+                }
+            }
+            EngineCommand::FocusShell => {
+                if let Some(shell) = self.browser_for(BrowserRole::Shell) {
+                    if let Some(h) = shell.host() {
+                        h.set_focus(1);
+                    }
+                }
+            }
+            EngineCommand::UpdateLayout {
+                panes,
+                peek,
+                side_panel,
+                modal_hides_tabs,
+                cutouts,
+            } => {
+                self.apply_layout(panes, peek, side_panel, modal_hides_tabs, &cutouts);
+            }
+            EngineCommand::CaptureTabPreview { tab_id } => {
+                let role = if tab_id.is_nil() {
+                    BrowserRole::Shell
+                } else {
+                    BrowserRole::Tab(tab_id)
+                };
+                if let Some(b) = self.browser_for(role) {
+                    let bid = b.identifier();
+                    if let Some(h) = b.host() {
+                        if !self.devtools_attached.contains(&bid) {
+                            let mut obs = BrexDevToolsObserver::new(self.client_state.clone());
+                            if let Some(reg) = h.add_dev_tools_message_observer(Some(&mut obs)) {
+                                self.devtools_regs.push(reg);
+                            }
+                            self.devtools_attached.insert(bid);
+                        }
+                        let msg_id = self.next_cdp_id.fetch_add(1, Ordering::SeqCst);
+                        self.client_state
+                            .pending_capture
+                            .lock()
+                            .unwrap()
+                            .insert((bid, msg_id), tab_id);
+                        let payload = serde_json::json!({
+                            "id": msg_id,
+                            "method": "Page.captureScreenshot",
+                            "params": { "format": "jpeg", "quality": 70 }
+                        })
+                        .to_string();
+                        let _ = h.send_dev_tools_message(Some(payload.as_bytes()));
+                    }
+                }
+            }
+            EngineCommand::CaptureFullScreenshot { .. }
+            | EngineCommand::ApplyAppearance { .. }
+            | EngineCommand::OpenAuxiliaryWindow { .. }
+            | EngineCommand::ToggleGlobalLauncher
+            | EngineCommand::WindowAction(_)
+            | EngineCommand::QuitApplication => {}
+        }
+    }
+
+    fn apply_layout(
+        &mut self,
+        panes: Vec<PaneLayoutSpec>,
+        peek: Option<(String, RectBounds)>,
+        side_panel: Option<(String, RectBounds)>,
+        modal_hides_tabs: bool,
+        cutouts: &[RectBounds],
+    ) {
+        let (w, h) = self.client_rect();
+        self.resize_shell(w, h);
+
+        let dpi_scale = unsafe {
+            let dpi = GetDpiForWindow(self.hwnd_main);
+            if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 }
+        };
+        let card_r = (10.0 * dpi_scale).round() as i32;
+        let pane_map: HashMap<Uuid, RectBounds> = panes.into_iter().map(|p| (p.tab_id, p.rect)).collect();
+
+        let roles_and_browsers: Vec<(BrowserRole, Browser)> = self
+            .client_state
+            .browser_map
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(&r, b)| (r, b.clone()))
+            .collect();
+
+        for (role, browser) in roles_and_browsers {
+            let BrowserRole::Tab(tid) = role else { continue; };
+            let Some(hwnd) = Self::child_hwnd(&browser) else { continue; };
+            if !modal_hides_tabs {
+                if let Some(rect) = pane_map.get(&tid) {
+                    let wp = rect.width.max(1);
+                    let hp = rect.height.max(1);
+                    let holes: Vec<[i32; 4]> = cutouts
+                        .iter()
+                        .filter_map(|c| {
+                            let l = (c.x - rect.x).max(0);
+                            let t = (c.y - rect.y).max(0);
+                            let r = (c.x + c.width - rect.x).min(wp);
+                            let b = (c.y + c.height - rect.y).min(hp);
+                            if r > l && b > t {
+                                Some([l, t, r, b])
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    unsafe {
+                        let _ = SetWindowPos(hwnd, Some(HWND_TOP), rect.x, rect.y, wp, hp, SWP_NOACTIVATE);
+                        let key = (wp, hp, card_r, holes.clone());
+                        if self.last_rgn.get(&role) != Some(&key) {
+                            Self::apply_card_rgn(hwnd, wp, hp, card_r, &holes);
+                            self.last_rgn.insert(role, key);
+                        }
+                        let _ = ShowWindow(hwnd, SW_SHOW);
+                    }
+                    if let Some(host) = browser.host() {
+                        host.was_hidden(0);
+                        host.was_resized();
+                    }
+                    continue;
+                }
+            }
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+            if let Some(host) = browser.host() {
+                host.was_hidden(1);
+            }
+        }
+
+        self.sync_aux_browser(BrowserRole::Peek, peek, (12.0 * dpi_scale).round() as i32);
+        self.sync_aux_browser(BrowserRole::SidePanel, side_panel, card_r);
+    }
+
+    fn sync_aux_browser(
+        &mut self,
+        role: BrowserRole,
+        target: Option<(String, RectBounds)>,
+        radius: i32,
+    ) {
+        if let Some((url, rect)) = target {
+            if !self.created_roles.contains(&role) {
+                self.spawn_child_browser(role, &url, rect, Some("DefaultShared"), false);
+                return;
+            }
+            if let Some(b) = self.browser_for(role) {
+                if let Some(f) = b.main_frame() {
+                    let cur = CefString::from(&f.url()).to_string();
+                    if cur != url && !url.is_empty() {
+                        f.load_url(Some(&CefString::from(url.as_str())));
+                    }
+                }
+                if let Some(hwnd) = Self::child_hwnd(&b) {
+                    let wp = rect.width.max(1);
+                    let hp = rect.height.max(1);
+                    unsafe {
+                        let _ = SetWindowPos(hwnd, Some(HWND_TOP), rect.x, rect.y, wp, hp, SWP_NOACTIVATE);
+                        let _ = ShowWindow(hwnd, SW_SHOW);
+                        Self::apply_card_rgn(hwnd, wp, hp, radius, &[]);
+                    }
+                }
+                if let Some(h) = b.host() {
+                    h.was_hidden(0);
+                    h.was_resized();
+                }
+            }
+        } else if let Some(b) = self.browser_for(role) {
+            if let Some(hwnd) = Self::child_hwnd(&b) {
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
+            }
+            if let Some(h) = b.host() {
+                h.was_hidden(1);
+            }
+        }
+    }
+
+    /// Cleanly closes all active CEF browser views and pumps until `on_before_close` drains.
+    pub fn close_all(&self) {
+        let browsers: Vec<Browser> = self
+            .client_state
+            .browser_map
+            .lock()
+            .unwrap()
+            .values()
+            .cloned()
+            .collect();
+        for b in browsers {
+            if let Some(h) = b.host() {
+                h.close_browser(1);
+            }
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(800);
+        while !self.client_state.browser_map.lock().unwrap().is_empty()
+            && std::time::Instant::now() < deadline
+        {
+            crate::runtime::pump_cef_work();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
