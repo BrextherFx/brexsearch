@@ -1,2 +1,2 @@
-0a5ae9a735c4bab675eabbed7e7a38eb188ab639dbb11dc23ed517b7bf1ceb28  BrexSearchSetup-2.0.0-win-x64.exe
-5dee49a0497e7e84218085ab349402c6463331f82615def78a7208d130f64584  BrexSearch-2.0.0-win-x64-portable.zip
+e8e33661e40edcf1cc670300023233fe24d680049630ce2f9a3d392bd899fa90  BrexSearchSetup-2.0.0-win-x64.exe
+b0c7337e78753f99241390459f38387e8c156c181e6f14a5593deac26ab6e9a0  BrexSearch-2.0.0-win-x64-portable.zip

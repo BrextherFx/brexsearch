@@ -3,6 +3,10 @@ export type GlassStyle = 'frosted' | 'liquid';
 export type TabsLayout = 'left' | 'right' | 'top' | 'icons';
 export type HomeThemeKind =
   | 'off'
+  | 'orbitalEclipse'
+  | 'orbitalZenith'
+  | 'orbitalTerracotta'
+  | 'orbitalLunar'
   | 'horizonBlue'
   | 'openRoad'
   | 'desertHighway'

@@ -21,7 +21,9 @@ export function ThemesModal() {
         </div>
         <div className="modal-body">
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 10 }}>
-            {HOME_THEME_PRESETS.map((th) => (
+            {HOME_THEME_PRESETS.map((th) => {
+              const isLightSwatch = th.id === 'orbitalZenith' || th.id === 'orbitalTerracotta';
+              return (
               <button
                 key={th.id}
                 className="btn"
@@ -29,7 +31,7 @@ export function ThemesModal() {
                   height: 76,
                   flexDirection: 'column',
                   background: th.preview,
-                  color: '#fff',
+                  color: isLightSwatch ? '#0f172a' : '#fff',
                   borderColor:
                     snapshot.settings.homeTheme === th.id ? 'var(--accent)' : 'var(--border-subtle)',
                   borderWidth: snapshot.settings.homeTheme === th.id ? 2 : 1,
@@ -40,7 +42,8 @@ export function ThemesModal() {
               >
                 {th.label}
               </button>
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>

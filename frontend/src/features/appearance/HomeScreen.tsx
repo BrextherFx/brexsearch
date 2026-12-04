@@ -2,6 +2,11 @@ import { useState } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { AutotypeSuggestionList, getAutotypeHint } from '../../components/AutotypeSuggestions';
 import { Favicon } from '../../components/Favicon';
+import {
+  isLightOrbitalTheme,
+  isOrbitalTheme,
+  OrbitalWallpaper,
+} from '../../components/OrbitalWallpaper';
 import { postToHost } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browserStore';
 import type { OmniboxResult } from '../../types/browser';
@@ -35,18 +40,21 @@ export function HomeScreen() {
 
   if (!snapshot) return null;
   const activeSpace = snapshot.spaces.find((sp) => sp.id === snapshot.activeSpaceId) || snapshot.spaces[0];
-  const effectiveThemeId = activeSpace?.homeTheme || snapshot.settings.homeTheme || 'off';
+  const effectiveThemeId = activeSpace?.homeTheme || snapshot.settings.homeTheme || 'orbitalEclipse';
   const preset = HOME_THEME_PRESETS.find((p) => p.id === effectiveThemeId);
   const engName = ENGINE_LABELS[snapshot.settings.searchEngine] || 'Google';
   const isHorizonClean = effectiveThemeId === 'horizonBlue';
+  const hasOrbital = isOrbitalTheme(effectiveThemeId);
+  const isLightWp = isLightOrbitalTheme(effectiveThemeId);
 
-  const bgStyle = isHorizonClean
-    ? undefined
-    : effectiveThemeId === 'solid'
-      ? snapshot.settings.homeSolidHex
-      : effectiveThemeId === 'gradient'
-        ? `linear-gradient(${snapshot.settings.homeGradientAngle}deg, ${snapshot.settings.homeGradientHexA}, ${snapshot.settings.homeGradientHexB})`
-        : preset?.preview || 'linear-gradient(155deg, var(--wash-a), var(--wash-b))';
+  const bgStyle =
+    isHorizonClean || hasOrbital
+      ? undefined
+      : effectiveThemeId === 'solid'
+        ? snapshot.settings.homeSolidHex
+        : effectiveThemeId === 'gradient'
+          ? `linear-gradient(${snapshot.settings.homeGradientAngle}deg, ${snapshot.settings.homeGradientHexA}, ${snapshot.settings.homeGradientHexB})`
+          : preset?.preview || 'linear-gradient(155deg, var(--wash-a), var(--wash-b))';
 
   const flatBookmarks: Array<{ id: string; title: string; url: string }> = [];
   const walk = (nodes: Array<NonNullable<typeof snapshot.bookmarks>>) => {
@@ -88,9 +96,10 @@ export function HomeScreen() {
 
   return (
     <div
-      className={`home-screen ${isHorizonClean ? 'home-horizon-clean' : ''}`}
+      className={`home-screen ${isHorizonClean ? 'home-horizon-clean' : ''} ${hasOrbital ? 'has-orbital' : ''} ${isLightWp ? 'is-light-wallpaper' : ''}`}
       style={bgStyle ? { background: bgStyle } : undefined}
     >
+      {hasOrbital && <OrbitalWallpaper variant={effectiveThemeId} />}
       <div className="home-hero-horizon">
         {isHorizonClean ? (
           <div className="horizon-clean-mark" aria-label="BrexSearch">

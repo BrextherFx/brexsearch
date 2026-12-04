@@ -397,7 +397,7 @@ export function SettingsPage() {
                         </div>
                       </div>
                       {s.memberFirstName && (
-                        <div style={{ flex: '0 0 min(356px, 100%)', maxWidth: '100%' }}>
+                        <div style={{ flex: '0 0 min(224px, 100%)', maxWidth: '100%' }}>
                           <BrexMemberIdCard
                             firstName={s.memberFirstName}
                             age={s.memberAge || ''}

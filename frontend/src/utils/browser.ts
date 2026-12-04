@@ -49,6 +49,26 @@ export const OFFICIAL_SWATCH_FALLBACK = [
 
 export const HOME_THEME_PRESETS: Array<{ id: string; label: string; preview: string }> = [
   { id: 'off', label: 'Space Wash', preview: 'linear-gradient(135deg, var(--wash-a), var(--wash-b))' },
+  {
+    id: 'orbitalEclipse',
+    label: 'Eclipse Noir',
+    preview: 'radial-gradient(circle at 18% 50%, #9b3520 0%, #2b1411 32%, #090a0e 74%)',
+  },
+  {
+    id: 'orbitalZenith',
+    label: 'Zenith Ivory',
+    preview: 'radial-gradient(circle at 50% 45%, #3d4856 0%, #9fb1c4 18%, #e9e6df 56%)',
+  },
+  {
+    id: 'orbitalTerracotta',
+    label: 'Terracotta Orbit',
+    preview: 'radial-gradient(circle at 38% 50%, #9d3a2c 0%, #c07a5f 28%, #ece4d8 64%)',
+  },
+  {
+    id: 'orbitalLunar',
+    label: 'Lunar Slate',
+    preview: 'radial-gradient(circle at 20% 50%, #374151 0%, #141821 44%, #090b10 85%)',
+  },
   { id: 'horizonBlue', label: 'Horizon Blue', preview: 'linear-gradient(155deg, #0b193c, #1d4ed8 55%, #38bdf8)' },
   { id: 'openRoad', label: 'Open Road', preview: 'linear-gradient(160deg, #1b2838, #3d5a80 55%, #ee6c4d)' },
   { id: 'desertHighway', label: 'Desert Highway', preview: 'linear-gradient(145deg, #432818, #99582a 55%, #ffe6a7)' },

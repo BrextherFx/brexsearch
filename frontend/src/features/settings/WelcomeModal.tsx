@@ -133,31 +133,35 @@ export function WelcomeModal() {
               <div className="setup-look-grid">
                 <button
                   type="button"
-                  className={`setup-look-card ${s.look === 'dark' ? 'is-selected' : ''}`}
-                  onClick={() => postToHost({ type: 'update_settings', patch: { look: 'dark', homeTheme: 'off' } })}
+                  className={`setup-look-card ${s.look === 'dark' || s.homeTheme === 'orbitalEclipse' ? 'is-selected' : ''}`}
+                  onClick={() =>
+                    postToHost({ type: 'update_settings', patch: { look: 'dark', homeTheme: 'orbitalEclipse' } })
+                  }
                 >
-                  <div className="setup-look-preview dark">
+                  <div className="setup-look-preview dark" style={{ background: 'radial-gradient(circle at 20% 50%, #9b3520 0%, #2b1411 32%, #090a0e 74%)' }}>
                     <div style={{ width: 26, borderRadius: 6, background: 'rgba(255,255,255,0.08)' }} />
                     <div style={{ flex: 1, borderRadius: 6, background: 'rgba(255,255,255,0.04)' }} />
                   </div>
                   <div>
-                    <div style={{ fontWeight: 650, fontSize: 13 }}>Midnight Dark</div>
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Deep slate acrylic glass</div>
+                    <div style={{ fontWeight: 650, fontSize: 13 }}>Eclipse Noir</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Orbital stipple dark wallpaper</div>
                   </div>
                 </button>
 
                 <button
                   type="button"
-                  className={`setup-look-card ${s.look === 'light' ? 'is-selected' : ''}`}
-                  onClick={() => postToHost({ type: 'update_settings', patch: { look: 'light', homeTheme: 'off' } })}
+                  className={`setup-look-card ${s.look === 'light' || s.homeTheme === 'orbitalZenith' ? 'is-selected' : ''}`}
+                  onClick={() =>
+                    postToHost({ type: 'update_settings', patch: { look: 'light', homeTheme: 'orbitalZenith' } })
+                  }
                 >
-                  <div className="setup-look-preview light">
-                    <div style={{ width: 26, borderRadius: 6, background: 'rgba(15,23,42,0.08)' }} />
-                    <div style={{ flex: 1, borderRadius: 6, background: '#ffffff' }} />
+                  <div className="setup-look-preview light" style={{ background: 'radial-gradient(circle at 50% 45%, #3d4856 0%, #9fb1c4 18%, #e9e6df 56%)' }}>
+                    <div style={{ width: 26, borderRadius: 6, background: 'rgba(15,23,42,0.12)' }} />
+                    <div style={{ flex: 1, borderRadius: 6, background: 'rgba(255,255,255,0.58)' }} />
                   </div>
                   <div>
-                    <div style={{ fontWeight: 650, fontSize: 13 }}>Daylight Frost</div>
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Crisp luminous studio glass</div>
+                    <div style={{ fontWeight: 650, fontSize: 13 }}>Zenith Ivory</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Archival paper orbital studio</div>
                   </div>
                 </button>
 

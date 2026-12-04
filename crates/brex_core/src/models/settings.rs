@@ -306,7 +306,7 @@ impl Default for AppSettings {
             animate_downloads: false,
             reduce_animations: false,
 
-            home_theme: HomeThemeKind::Off,
+            home_theme: HomeThemeKind::OrbitalEclipse,
             home_sticker_pack: StickerPackKind::Space,
             home_gradient_preset: GradientPresetKind::Dusk,
             home_solid_hex: "#1E293B".to_string(),

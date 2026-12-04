@@ -212,6 +212,10 @@ impl AiProviderKind {
 pub enum HomeThemeKind {
     #[default]
     Off,
+    OrbitalEclipse,
+    OrbitalZenith,
+    OrbitalTerracotta,
+    OrbitalLunar,
     HorizonBlue,
     OpenRoad,
     DesertHighway,
