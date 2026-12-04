@@ -630,15 +630,22 @@ export function SettingsPage() {
                         gap: 8,
                       }}
                     >
-                      {HOME_THEME_PRESETS.map((th) => (
+                      {HOME_THEME_PRESETS.map((th) => {
+                        const isLightSwatch = th.id === 'orbitalZenith' || th.id === 'orbitalTerracotta';
+                        return (
                         <button
                           key={th.id}
                           className="btn"
                           style={{
                             height: 64,
                             background: th.preview,
-                            color: '#fff',
-                            borderColor: s.homeTheme === th.id ? '#fff' : 'rgba(255,255,255,0.14)',
+                            color: isLightSwatch ? '#0f172a' : '#fff',
+                            borderColor:
+                              s.homeTheme === th.id
+                                ? 'var(--accent)'
+                                : isLightSwatch
+                                  ? 'rgba(15,23,42,0.18)'
+                                  : 'rgba(255,255,255,0.14)',
                             borderWidth: s.homeTheme === th.id ? 2 : 1,
                           }}
                           onClick={() =>
@@ -647,7 +654,8 @@ export function SettingsPage() {
                         >
                           {th.label}
                         </button>
-                      ))}
+                        );
+                      })}
                     </div>
                     <SettingToggle
                       label="Show quick site pills on New Tab"

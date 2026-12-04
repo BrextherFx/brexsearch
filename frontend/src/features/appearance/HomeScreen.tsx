@@ -101,32 +101,9 @@ export function HomeScreen() {
     >
       {hasOrbital && <OrbitalWallpaper variant={effectiveThemeId} />}
       <div className="home-hero-horizon">
-        {isHorizonClean ? (
-          <div className="horizon-clean-mark" aria-label="BrexSearch">
-            B
-          </div>
-        ) : (
-          <>
-            <button
-              type="button"
-              className="horizon-announce-pill"
-              onClick={() => openModal(snapshot.settings.memberFirstName ? 'profiles' : 'welcome')}
-            >
-              <span>
-                {snapshot.settings.memberFirstName
-                  ? `Welcome back, ${snapshot.settings.memberFirstName} · ${snapshot.settings.memberRole || 'Member'}`
-                  : `BrexSearch ${snapshot.version} · Glass & Privacy`}
-              </span>
-              <span style={{ color: '#fff', fontWeight: 600 }}>
-                {snapshot.settings.memberFirstName ? 'Member ID ›' : 'Setup Guide ›'}
-              </span>
-            </button>
-            <h1 className="horizon-title">
-              Search the web
-              <span className="horizon-title-sub">without clutter or tracking.</span>
-            </h1>
-          </>
-        )}
+        <div className="horizon-clean-mark" aria-label="BrexSearch">
+          B
+        </div>
 
         <div className="home-composer-wrap">
           <form className="home-composer-card" onSubmit={submitQuery}>

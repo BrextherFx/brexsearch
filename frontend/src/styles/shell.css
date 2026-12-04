@@ -1454,48 +1454,6 @@ html[data-look='light'] .horizon-clean-mark {
   color: #ffffff;
 }
 
-.horizon-announce-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 13px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(10, 14, 24, 0.62);
-  backdrop-filter: blur(14px);
-  font-size: 11.5px;
-  color: rgba(226, 234, 255, 0.88);
-  cursor: pointer;
-}
-
-.horizon-announce-pill:hover {
-  background: rgba(22, 34, 68, 0.8);
-  border-color: rgba(147, 197, 253, 0.45);
-}
-
-.horizon-title {
-  font: 700 38px/1.08 var(--font-ui);
-  letter-spacing: -0.03em;
-  color: #ffffff;
-}
-
-.horizon-title-sub {
-  display: block;
-  background: linear-gradient(90deg, #93c5fd, #c4b5fd);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-
-html[data-look='light'] .horizon-title {
-  color: #0f172a;
-}
-
-html[data-look='light'] .horizon-title-sub {
-  background: linear-gradient(90deg, #1d4ed8, #4f46e5);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-
 .home-composer-card {
   width: 100%;
   box-sizing: border-box;
@@ -1948,11 +1906,5 @@ html[data-look='light'] .field-select option {
   .settings-nav-btn {
     white-space: nowrap;
     flex-shrink: 0;
-  }
-}
-
-@media (max-width: 620px) {
-  .horizon-title {
-    font-size: 28px;
   }
 }

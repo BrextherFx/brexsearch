@@ -16,6 +16,7 @@ import {
   Shield,
   Sparkles,
   Square,
+  User,
   X,
 } from 'lucide-react';
 import { Favicon } from '../../components/Favicon';
@@ -39,7 +40,12 @@ export function TopBar() {
   const blockedCount = activeTab ? snapshot.blockedCounts?.[activeTab.id] || 0 : 0;
 
   const isTopTabs = settings.tabsLayout === 'top';
-  const showAddr = isTopTabs || settings.alwaysShowAddressBar || isLiveWebUrl(activeTab?.url) || !activeTab?.url;
+  const showAddr =
+    isTopTabs ||
+    settings.alwaysShowAddressBar ||
+    isLiveWebUrl(activeTab?.url) ||
+    !activeTab?.url ||
+    Boolean(activeTab?.url?.startsWith('search://'));
 
   const flatBookmarks: Array<{ id: string; title: string; url: string }> = [];
   const collectBm = (nodes: Array<NonNullable<typeof snapshot.bookmarks>>) => {
@@ -291,6 +297,16 @@ export function TopBar() {
           >
             <Layers size={14} />
           </button>
+
+          {!settings.hideProfileButton && (
+            <button
+              className={`icon-btn ${modal === 'profiles' ? 'is-active' : ''}`}
+              title="Profiles & Member ID"
+              onClick={() => openModal('profiles')}
+            >
+              <User size={14} />
+            </button>
+          )}
 
           <div className="window-btns">
             <button

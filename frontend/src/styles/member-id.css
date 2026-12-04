@@ -503,25 +503,9 @@
   z-index: 5;
 }
 
-.home-screen.is-light-wallpaper .horizon-title {
-  color: #0f172a;
-  text-shadow: 0 2px 18px rgba(243, 241, 234, 0.85);
-}
-
-.home-screen.is-light-wallpaper .horizon-title-sub {
-  background: linear-gradient(90deg, #1e3a8a, #9a3412);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-
-.home-screen.is-light-wallpaper .horizon-announce-pill {
-  background: rgba(255, 255, 255, 0.8);
-  border-color: rgba(15, 23, 42, 0.14);
-  color: #0f172a;
-}
-
-.home-screen.is-light-wallpaper .horizon-announce-pill span:last-child {
-  color: #1d4ed8 !important;
+.home-screen.is-light-wallpaper .horizon-clean-mark {
+  background: #0f172a;
+  color: #ffffff;
 }
 
 .home-screen.is-light-wallpaper .home-tile-pill {

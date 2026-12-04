@@ -78,7 +78,7 @@ export function ProfilesModal() {
         </div>
         <div className="modal-body">
           {s.memberFirstName && (
-            <div style={{ display: 'flex', justifyContent: 'center', padding: '4px 0 6px' }}>
+            <div style={{ display: 'flex', justifyContent: 'center', padding: '4px 0 6px', flexShrink: 0 }}>
               <BrexMemberIdCard
                 firstName={s.memberFirstName}
                 age={s.memberAge || ''}
