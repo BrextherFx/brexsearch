@@ -9,8 +9,17 @@ export function WhatsNewPage() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Sparkles size={24} style={{ color: 'var(--accent)' }} />
           <h2 style={{ fontSize: 24, fontWeight: 700 }}>
-            What&apos;s New in BrexSearch {snapshot?.version || '1.0.41'}
+            What&apos;s New in BrexSearch {snapshot?.version || '1.0.42'}
           </h2>
+        </div>
+
+        <div className="card-section">
+          <h3 style={{ fontSize: 15, fontWeight: 600 }}>Windows Lite Edition, Slimmer Builds &amp; Modular Engine (v1.0.42)</h3>
+          <p style={{ color: 'var(--text-secondary)' }}>
+            Added <strong>BrexSearch Lite</strong> powered by Windows WebView2 (~5 MB portable / ~4 MB setup),
+            cut standalone CEF installer &amp; DLL footprint via single-locale staging, symbol stripping,
+            LTO size tuning, and code-split React chunks, and polished responsive tablet &amp; mobile layouts.
+          </p>
         </div>
 
         <div className="card-section">

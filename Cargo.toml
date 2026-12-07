@@ -7,17 +7,13 @@ members = [
     "crates/brex_chromium",
     "crates/brex_data",
     "crates/brex_downloads",
-    "crates/brex_extensions",
-    "crates/brex_profiles",
-    "crates/brex_security",
     "crates/brex_services",
-    "crates/brex_sync",
     "crates/brex_win",
     "crates/brex_app",
 ]
 
 [workspace.package]
-version = "1.0.41"
+version = "1.0.42"
 edition = "2021"
 
 [workspace.dependencies]
@@ -41,10 +37,12 @@ rfd = "0.15"
 windows = "0.62"
 windows-core = "0.62"
 cef = { version = "158.0.0", default-features = false, features = ["sandbox", "resources"] }
+webview2-com = "0.39.1"
 
 [profile.release]
-opt-level = 3
-lto = "thin"
+opt-level = "z"
+lto = "fat"
 codegen-units = 1
+panic = "abort"
 debug = 0
-strip = "none"
+strip = "symbols"

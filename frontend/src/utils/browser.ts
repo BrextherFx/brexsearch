@@ -19,7 +19,12 @@ export function isLiveWebUrl(url: string | null | undefined): boolean {
 export function faviconUrl(url: string | null | undefined): string | null {
   if (!isLiveWebUrl(url)) return null;
   const h = hostOf(url);
-  return h ? `brex://app/favicon?host=${encodeURIComponent(h)}` : null;
+  if (!h) return null;
+  const origin =
+    typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null'
+      ? window.location.origin
+      : 'brex://app';
+  return `${origin}/favicon?host=${encodeURIComponent(h)}`;
 }
 
 export function tabDisplayTitle(tab: Pick<TabItem, 'customName' | 'title' | 'url'>): string {

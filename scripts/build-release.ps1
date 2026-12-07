@@ -1,5 +1,6 @@
 param(
     [string]$Version = '',
+    [string[]]$Locales = @('en-US.pak'),
     [string]$PfxPath = $env:BREXSEARCH_PFX_PATH,
     [string]$PfxPassword = $env:BREXSEARCH_PFX_PASSWORD,
     [string]$CertThumbprint = $env:BREXSEARCH_CERT_THUMBPRINT
@@ -84,7 +85,17 @@ try {
         if (-not (Test-Path $src)) { throw "Missing release runtime file: $src" }
         Copy-Item $src (Join-Path $publishDir $item) -Force
     }
-    Copy-Item (Join-Path $relDir 'locales') (Join-Path $publishDir 'locales') -Recurse -Force
+    $dstLocales = Join-Path $publishDir 'locales'
+    New-Item -ItemType Directory -Force -Path $dstLocales | Out-Null
+    foreach ($loc in $Locales) {
+        $srcLoc = Join-Path (Join-Path $relDir 'locales') $loc
+        if (-not (Test-Path $srcLoc)) {
+            $srcLoc = Join-Path (Join-Path $repoRoot 'third_party\cef\locales') $loc
+        }
+        if (Test-Path $srcLoc) {
+            Copy-Item $srcLoc (Join-Path $dstLocales $loc) -Force
+        }
+    }
     Copy-Item (Join-Path $repoRoot 'README.md') (Join-Path $publishDir 'README.md') -Force
 
     $exeOut = Join-Path $publishDir 'BrexSearch.exe'

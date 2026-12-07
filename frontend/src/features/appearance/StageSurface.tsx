@@ -1,19 +1,34 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Moon, RotateCw, Search, X } from 'lucide-react';
 import { AutotypeSuggestionList, getAutotypeHint } from '../../components/AutotypeSuggestions';
 import { Favicon } from '../../components/Favicon';
 import { postToHost } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browserStore';
 import { hostOf, isLiveWebUrl, tabDisplayTitle } from '../../utils/browser';
-import { BookmarksPage } from '../bookmarks/BookmarksPage';
-import { DownloadsPage } from '../downloads/DownloadsPage';
-import { ArchiveAndImportPage } from '../extensions/ArchiveAndImportPage';
-import { HistoryPage } from '../history/HistoryPage';
-import { PasswordsPage } from '../passwords/PasswordsPage';
-import { SettingsPage } from '../settings/SettingsPage';
-import { WhatsNewPage } from '../settings/WhatsNewPage';
 import { HomeScreen } from './HomeScreen';
 import type { OmniboxResult, TabItem, TabSplit } from '../../types/browser';
+
+const BookmarksPage = lazy(() =>
+  import('../bookmarks/BookmarksPage').then((m) => ({ default: m.BookmarksPage })),
+);
+const DownloadsPage = lazy(() =>
+  import('../downloads/DownloadsPage').then((m) => ({ default: m.DownloadsPage })),
+);
+const ArchiveAndImportPage = lazy(() =>
+  import('../extensions/ArchiveAndImportPage').then((m) => ({ default: m.ArchiveAndImportPage })),
+);
+const HistoryPage = lazy(() =>
+  import('../history/HistoryPage').then((m) => ({ default: m.HistoryPage })),
+);
+const PasswordsPage = lazy(() =>
+  import('../passwords/PasswordsPage').then((m) => ({ default: m.PasswordsPage })),
+);
+const SettingsPage = lazy(() =>
+  import('../settings/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
+const WhatsNewPage = lazy(() =>
+  import('../settings/WhatsNewPage').then((m) => ({ default: m.WhatsNewPage })),
+);
 
 interface StageSurfaceProps {
   stageRef: React.RefObject<HTMLDivElement | null>;
@@ -601,7 +616,7 @@ export function StageSurface({ stageRef }: StageSurfaceProps) {
 
   return (
     <main className="stage" id="stage" ref={stageRef}>
-      {renderContent()}
+      <Suspense fallback={null}>{renderContent()}</Suspense>
     </main>
   );
 }

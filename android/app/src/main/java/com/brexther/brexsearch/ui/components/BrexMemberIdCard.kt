@@ -561,7 +561,7 @@ fun BrexMemberIdCard(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                if (preview) "DRAFT · V1.0.41" else "BREXSEARCH v1.0.41",
+                                if (preview) "DRAFT · V1.0.42" else "BREXSEARCH v1.0.42",
                                 fontSize = 8.5.sp,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,

@@ -3,13 +3,25 @@ declare global {
     brexChrome?: {
       postMessage: (msg: string) => void;
     };
+    chrome?: {
+      webview?: {
+        postMessage: (msg: string) => void;
+        addEventListener?: (type: 'message', fn: (ev: { data: unknown }) => void) => void;
+        removeEventListener?: (type: 'message', fn: (ev: { data: unknown }) => void) => void;
+      };
+    };
     __brexOnHostMessage?: (evOrMsg: unknown) => void;
   }
 }
 
 export function postToHost(payload: Record<string, unknown>): void {
+  const serialized = JSON.stringify(payload);
   try {
-    window.brexChrome?.postMessage(JSON.stringify(payload));
+    if (window.brexChrome?.postMessage) {
+      window.brexChrome.postMessage(serialized);
+      return;
+    }
+    window.chrome?.webview?.postMessage(serialized);
   } catch {
     // Host bridge unavailable in standalone Vite browser preview
   }
@@ -38,9 +50,12 @@ export function attachHostBridge(handler: HostMessageHandler): () => void {
     }
   };
   window.__brexOnHostMessage = receiver;
+  const wv = window.chrome?.webview;
+  wv?.addEventListener?.('message', receiver);
   return () => {
     if (window.__brexOnHostMessage === receiver) {
       delete window.__brexOnHostMessage;
     }
+    wv?.removeEventListener?.('message', receiver);
   };
 }

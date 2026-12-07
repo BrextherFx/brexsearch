@@ -1302,3 +1302,26 @@ html[data-look='light'] .setup-footer {
   background: rgba(15, 23, 42, 0.03);
 }
 
+@media (max-width: 760px) {
+  .overlay-backdrop {
+    padding: 12px;
+  }
+  .modal-card,
+  .modal-card.wide,
+  .modal-card.xl,
+  .setup-shell {
+    max-width: calc(100vw - 24px);
+    max-height: calc(100vh - 24px);
+  }
+  .setup-look-grid,
+  .setup-feature-grid,
+  .setup-id-split,
+  .setup-form-row-2 {
+    grid-template-columns: 1fr;
+  }
+  .setup-footer {
+    padding: 12px 16px;
+    flex-wrap: wrap;
+  }
+}
+

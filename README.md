@@ -1,89 +1,153 @@
-# BrexSearch v1.0.41
+<div align="center">
 
-**BrexSearch v1.0.41** ships **BrexSearch** for **Windows Desktop** (standalone **Chromium 158 / CEF** + **Rust** + **React/TypeScript**) and **Android** (native **Kotlin** + **Jetpack Compose** + **Material 3**).
+<img src="assets/icons/Search_256.png" width="84" height="84" alt="BrexSearch Icon" />
 
-On Windows, instead of depending on Microsoft Edge WebView2, BrexSearch bundles its own multi-process, hardware-accelerated Chromium runtime (`158.0.6+g23f1736+chromium-158.0.8127.89`). On Android (`android/`), BrexSearch delivers a frosted orbital browser powered by Chromium WebView, hardware-backed Android Keystore encryption, real-time ad/tracker blocking, a full Software & Browser Management Hub, a 4-step Setup Guide, an in-app GitHub Releases updater, and an interactive 3D Editorial Poster Member ID Card with pixel-identical PNG sharing.
+# BrexSearch
 
-## Highlights
+**Fast, spatial Windows & Android browser powered by Rust, Chromium / WebView2, React, and Jetpack Compose.**
 
-- **Cross-Platform Desktop + Native Android (`BrexSearch.exe` + `BrexSearch-Android`):** Shared design language across Windows Chromium (`crates/` + `frontend/`) and Android Compose (`android/`).
-- **Standalone Chromium Engine on Windows (`crates/brex_chromium`):** Uses CEF `bootstrap.exe` (`BrexSearch.exe`) + `BrexSearch.dll` (`RunWinMain`) with Chromium's Windows sandbox enabled across browser, GPU, utility, and renderer processes.
-- **BrexSearch Shield & Ad Blocker (Windows & Android):** Network-level ad, analytics, social pixel, cryptominer, cookie-nag, and YouTube ad telemetry interception, cosmetic CSS hiding, Click-Tracker URL stripping (`fbclid`, `gclid`, `ttclid`), HTTPS-First upgrades, per-site whitelists, custom domain blocklists, and live interception logs.
-- **Arc-Inspired Setup Guide & Editorial Poster Member ID Card (`WelcomeModal`, `SetupGuideOverlay`, `BrexMemberIdCard`):** 4-step first-run onboarding configuring look (`Eclipse Noir`, `Zenith Ivory`, `Terracotta Orbit`, `Lunar Slate`, `Horizon Blue`), workspace navigation, Shield & AI, followed by minting a personal 3D editorial poster Member ID card (`First Name`, `Age`, `Role`, `Editorial` / `Obsidian` / `Cobalt` finishes, geometric orbital illustration, tilted `EARLY '26` circular stamp, hatched passport ticket pill, front/back flip, and pixel-identical `1080×1600` PNG card share/download across Windows and Android).
-- **Generative Orbital Home Wallpapers (`OrbitalWallpaper`):** Crisp procedural orbital stipple-ring artworks (`Eclipse Noir`, `Zenith Ivory`, `Terracotta Orbit`, `Lunar Slate`) paired with adaptive contrast and live theme switching.
-- **OKLab Workspaces & Software Management:** Perceptual OKLab `0–11` rotary Space contrast & color dial, 8 paired swatches + custom colors, Auto/Dark/Light mode, interactive Split Views with draggable dividers, 4-column Favorites grid + `Read Later` / custom folders, Userscripts & Content Extensions engine, Site Permissions & Cache/Storage Cleaner, Biometric/Keystore Password Vault, Downloads & History managers, Offline + Cloud AI Assistant, and JSON workspace backup.
+<p>
+  <a href="https://github.com/BrextherFx/brexsearch/releases/tag/v1.0.42"><img src="https://img.shields.io/badge/Release-v1.0.42-6366f1?style=flat-square&logo=github" alt="Release v1.0.42" /></a>
+  <a href="https://github.com/BrextherFx/brexsearch/releases/tag/v1.0.42"><img src="https://img.shields.io/badge/Windows_Lite-4.03_MB_Setup-22c55e?style=flat-square&logo=windows11&logoColor=white" alt="Windows Lite 4.03 MB" /></a>
+  <a href="https://github.com/BrextherFx/brexsearch/releases/tag/v1.0.42"><img src="https://img.shields.io/badge/Windows_Chromium-127.99_MB_Setup-3b82f6?style=flat-square" alt="Windows CEF 127.99 MB" /></a>
+  <a href="https://github.com/BrextherFx/brexsearch/releases/tag/v1.0.42"><img src="https://img.shields.io/badge/Android_APK-1.87_MB-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android APK 1.87 MB" /></a>
+  <img src="https://img.shields.io/badge/Stack-Rust_%2B_React_%2B_Compose-18181b?style=flat-square" alt="Rust + React + Jetpack Compose" />
+</p>
 
-## What's New & Fixed in v1.0.41
+<p>
+  <a href="#download">Download</a> ·
+  <a href="#visual-tour">Visual Tour</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#size--performance-engineering">Size Optimization</a> ·
+  <a href="#whats-new-in-v1042">What's New</a> ·
+  <a href="#build-from-source">Build from Source</a>
+</p>
 
-### Windows Desktop Favorites Management & Active Tab Closing (`v1.0.41`)
-- **One-Click Favorite Removal & Context Menu (`Sidebar.tsx`, `shell.css`, `TabContextMenu.tsx`):** Every `.pin-square` Favorite tile now supports hover **`×` Remove Favorite** (`close_tab`), right-click context menu actions (`Close Tab (Keep Favorite)`, `Unpin to Open Tabs`, `Remove Favorite`), drag-to-unpin back to open tabs, and middle-click actions.
-- **Close Active Favorite Tab Without Unpinning (`bridge/mod.rs`, `TopBar.tsx`, `TabContextMenu.tsx`):** Added `unload_pinned_tab` (wired to TopBar **`Close Tab`**, `TabContextMenu`, `Ctrl+W` / `file.closeTab`, middle-click on active Favorite, and `close_split_pane`) so closing an active Favorite destroys its live Chromium webview, frees memory, restores `pin_home_url`, puts the Favorite back to sleep with a subtle live-session indicator dot when active, and cleanly switches focus to an open tab or fresh Home tab while keeping the Favorite pinned in the grid.
+<!-- Adaptive Hero Screenshot: automatically swaps between Dark and Light GitHub themes -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/hero-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero-light.png">
+  <img alt="BrexSearch Orbital Home & Inline Autotype" src="docs/screenshots/hero-dark.png" width="100%">
+</picture>
 
-### Android Mobile UI Overhaul Inspired by Search Browser + Bug Fixes (`v1.0.41`)
-- **Search-Browser-Style Floating Gesture Pill (`MainActivity.kt`):** Replaced the bulky 2-row bottom toolbar with a sleek edge-to-edge single-row floating glass pill (~46dp): **tap** opens the focused Omnibox, **swipe left/right** walks smoothly across tabs in the active Space with haptic feedback, **swipe up** opens the vertical Tab Sheet, and **long-press** (or the compact actions button) opens the 12-tile **Quick Actions Sheet** (`PillQuickActionsSheet`), reclaiming viewport space for websites while keeping high contrast in Dark & Light themes.
-- **Search-Browser-Style Vertical Tab Sheet (`OverlaysAndSheets.kt`):** Added a scrollable Space bar, **Pinned Favorites monogram strip** at the top of the sheet, and **swipe-left-to-close** (`SwipeToDismissBox`) on tab rows alongside tap controls.
-- **Core Android Runtime & Layout Fixes:** Fixed `LiveWebViewport` (`key(paneKey)` + `onRelease` detach) so switching live WebView tabs renders reliably; added `WebViewHostManager.destroyTab` / `destroyPane` to prevent leaked WebViews and background audio after closing/sleeping tabs; fixed stale `splitRatio` capture on Split View divider dragging using `rememberUpdatedState` + measured container height; fixed Omnibox slash-chip clipping with `LazyRow`, Space Color Studio scroll + `navigationBarsPadding`, Sheet `containerColor`/`contentColor` contrast, and Management Hub `imePadding`.
+<sub><i>Orbital home canvas with live inline Tab-autotype (adapts automatically between Dark <b>Eclipse Noir</b> and Light <b>Zenith Ivory</b> to match your GitHub theme).</i></sub>
 
-### Android In-App Software Update System (`v1.0.41`)
-- **GitHub Releases Auto-Updater (`AppUpdateManager.kt`, `BrowserViewModel.kt`, `ManagementHubScreen.kt`, `OverlaysAndSheets.kt`):** Queries `BrextherFx/brexsearch/releases/latest` (quietly on launch or manually via Settings -> **Software Updates**, `/update` slash command, or the Home screen Update Available banner), streams the matching `BrexSearch-Android-*.apk` with live progress, verifies SHA-256 against `CHECKSUMS.txt`, and launches Android's `FileProvider` APK package installer with `REQUEST_INSTALL_PACKAGES` permission handling.
+</div>
 
-## Previous Releases (v1.0.40)
+---
 
-### shadcn/ui + Aceternity UI Design Upgrade (Windows & Android)
-- **shadcn/ui Zinc Neutral Hierarchy (`tokens.css`, `shell.css`, `modals.css`, `BrexTheme.kt`, `SetupGuideModal.kt`):** Refined dark (`#09090B` / `#111114` / `#18181B` / `#27272A`) and light (`#FAFAFA` / `#FFFFFF` / `#F4F4F5` / `#E4E4E7`) monochrome palettes, crisp 1px hairlines, tactile elevated buttons with focus rings, inset inputs, segmented pill switchers, and `Ctrl L` command-trigger keycap badges.
-- **Aceternity UI Moving-Border Beams, Specular Headers & Floating Dock (`HomeScreen.tsx`, `HomeScreen.kt`, `MainActivity.kt`, `modals.css`):** Added animated sweeping gradient border beams around the Home search composer on both Windows and Android, subtle top specular light beams on modals, command palettes, and the Android Floating Dock navigation bar, and dot-grid atmospheric framing on the Setup Wizard.
+## Download
 
-### Editorial Poster Member ID Card & Matching PNG Share (Windows & Android)
-- **New Editorial Poster Design (`BrexMemberIdCard.tsx`, `member-id.css`, `BrexMemberIdCard.kt`):** Rebuilt the interactive 3D tiltable & flippable Member ID Card on both Windows and Android with warm matte cream stock (`#FFFBE8`) and vermilion ink (`#DF3B24`) (plus `Obsidian` and `Cobalt` finishes), geometric peach-coral orbital artwork, oversized grotesque display name, monospace role & age subtitle, tilted double-ring dashed `EARLY '26` rubber stamp, 3-part hatched `[CODE | //// | DATE]` passport ticket pill, `OPEN SOURCE` serif mark, and a matching passport back face with `@handle`, hatched security ribbon, capability specs, and barcode.
-- **Pixel-Identical `1080×1600` PNG Share & Download:** Both Windows (`Share Card` clipboard PNG copy + `PNG` download via `renderEditorialIdCardPng`) and Android (`Share Card` via `FileProvider` + `Intent.ACTION_SEND` in `shareMemberCardBitmap`) export the exact same editorial poster design as the live interactive card.
+All verified installers, portable archives, Android APK builds, and SHA-256 checksums are published on the [**BrexSearch v1.0.42 Release**](https://github.com/BrextherFx/brexsearch/releases/tag/v1.0.42) page.
 
-### Windows Desktop Split View Critical Fixes (`v1.0.40`)
-- **Fixed Full-Browser Shutdown on Split Pane / Live Tab Close (`brex_chromium/src/client.rs`, `host.rs`, `brex_app/src/cef_host.rs`, `brex_ipc/src/lib.rs`):** Implemented `BrexLifeSpanHandler::do_close` returning `1` for embedded Alloy child views (`Tab`, `Peek`, `SidePanel`, `Shell`), hiding the child HWND immediately and destroying only the verified child HWND on the Win32 UI thread (`EngineEvent::DestroyChildWindow`) so CEF never posts `WM_CLOSE` to `hwnd_main`. Standalone DevTools popups (`Popup`) continue to close normally, and `close_all()` drains pending child destruction cleanly on app exit.
-- **Fixed Split Screen Divider Snapping (15%/85%) & Native Pane Desync (`StageSurface.tsx`, `shell.css`, `useLayoutGeometrySync.ts`, `bridge/mod.rs`):** Removed the zero-rect `display: contents` wrapper, switched split panes to proportional flex (`flex: ${sizePct} 1 0%`) with Pointer Events + `setPointerCapture` and double-click 50/50 reset, observed `[data-split-pane]` resizes and `brex:layout-dirty` events in `useLayoutGeometrySync`, fixed `close_tab` to focus the surviving split sibling, clear stale `pane_rects` on split dissolve, and rebalance `sp.sizes` on 3/4-pane splits.
-- **Win32 Non-Activating Resize & Click-to-Focus (`host.rs`, `client.rs`, `cef_host.rs`):** Switched child pane visibility from `SW_SHOW` to `SW_SHOWNA`, used `SWP_NOACTIVATE | SWP_NOZORDER` on already-visible pane resizes with shell/rect caching so pointer capture never drops during drag, and wired `BrexFocusHandler::on_got_focus` (`EngineEvent::TabFocused`) so clicking inside either live split webpage switches active split focus and URL context.
+| Edition | Platform & Engine | Installer / APK | Portable ZIP | Best For |
+| :--- | :--- | :--- | :--- | :--- |
+| **BrexSearch Lite** | Windows 10/11 x64 · System Edge WebView2 | `BrexSearchLiteSetup-1.0.42-win-x64.exe` (**4.03 MB**) | `BrexSearchLite-1.0.42-win-x64-portable.zip` (**2.44 MB**) | Ultra-fast lightweight desktop install (`5.22 MB` exe) |
+| **BrexSearch Standalone** | Windows 10/11 x64 · Bundled Chromium 158 (CEF) | `BrexSearchSetup-1.0.42-win-x64.exe` (**127.99 MB**) | `BrexSearch-1.0.42-win-x64-portable.zip` (**175.81 MB**) | Isolated, sandboxed Chromium with zero runtime dependencies |
+| **BrexSearch Android** | Android 8.0+ (API 26–35) · Compose + WebView | `BrexSearch-Android-1.0.42.apk` (**1.87 MB**) | — | Mobile browsing, Ad Shield & in-app GitHub auto-updates |
 
-## Previous Highlights (v1.0.39)
+---
 
-### Bug Fixes (Android UI & Theme Contrast)
-- **Navigation Bar & Translucent Surface Content Color Fix (`MainActivity.kt`, `OverlaysAndSheets.kt`, `HomeScreen.kt`, `ManagementHubScreen.kt`, `SpaceColorStudioSheet.kt`):** Fixed Material 3 `Scaffold(containerColor = Color.Transparent)` falling back to black `LocalContentColor` inside semi-transparent frosted glass Surfaces — restoring bright, crisp contrast on the omnibox URL label, Shield blocked count badge, navigation arrows (`Back`, `Forward`, `Home`, `Reload`), Management (`Tune`) button, `MoreVert` menu, suggestion rows, AI chat bubbles, and Space pills across both Dark and Light themes.
-- **Dynamic Edge-to-Edge System Bars & Setup Overlay Dark Lock (`MainActivity.kt`, `SetupGuideModal.kt`):** Synchronized Android status/navigation bar icon brightness dynamically with the active Dark/Light theme and locked `SetupGuideOverlay` / `MintedIdCelebrationOverlay` to high-contrast dark `MaterialTheme` tokens even when previewing light orbital wallpapers (`Zenith Ivory`, `Terracotta Orbit`).
-- **Home Card & Icon Polish (`HomeScreen.kt`, `OverlaysAndSheets.kt`):** Decoupled Home glass card foreground/background contrast from dark vs. light wallpapers and updated Material icons cleanly to `AutoMirrored` variants.
+## Visual Tour
 
-### BrexSearch for Android (`android/`, `com.brexther.brexsearch`)
-- **Native Jetpack Compose & Material 3 Glass UI:** Edge-to-edge mobile shell with generative **Orbital Wallpapers** (`OrbitalWallpaper.kt`), ergonomic bottom Arc pill or top classic address bar toggle, Split View panes with draggable divider, and Reader Mode with adjustable font sizing and sepia/dark paper themes.
-- **BrexSearch Shield Ad & Tracker Blocker (`ShieldEngine.kt`, `WebViewHostManager.kt`):** Hooks directly into Android `WebViewClient.shouldInterceptRequest` (`Off` / `Standard` / `Strict` levels), strips click trackers (`ClickTrackerStripper`), upgrades `http://` to `https://` (`UrlClassifier`), hides cosmetic ad containers & cookie banners, mutes/skips YouTube pre-rolls, and shows live blocked counts + per-host interception feeds.
-- **4-Step Setup Guide & Immediate Minted ID Card Reveal (`SetupGuideModal.kt`, `BrexMemberIdCard.kt`):** Guides users through Look & Wallpaper -> Navigation & Demo Workspace -> Shield, Dusk & AI -> Identity (`First Name`, `Age`, `Role`), then immediately unveils their interactive 3D tiltable & flippable holographic Member ID Pass (using AGSL `RuntimeShader` on Android 13+ with Canvas shader fallback on Android 8–12 and native PNG share export).
-- **9-Module Software & Browser Control Center (`ManagementHubScreen.kt`):**
-  1. **Shield & Ad Blocker:** Protection level, lifetime blocked counter & bandwidth saved, custom blocklists, site whitelist, live traffic log.
-  2. **Spaces & Tab Manager:** Standard & Private (Incognito) Spaces, OKLab `0–11` rotary tint dial (`SpaceColorStudioSheet`), tab pin/mute/sleep idle tabs, reopen closed tabs, `Load Demo Workspace`.
-  3. **Software & Userscripts Engine:** Toggle built-in extensions (*Cookie Banner Auto-Dismiss*, *Mobile Layout & Anti-Nag Guard*, *YouTube Ad & Shelf Suppressor*) or install custom JS/CSS userscripts per domain.
-  4. **Site Permissions & Storage Cleaner:** Live measured WebView/Cache size, selective Cache / Cookie / Site Storage wipe, and per-host JavaScript, Cookie, Dusk Dark Mode, and Desktop Mode controls.
-  5. **Bookmarks & Read Later Manager:** Folders, 4-column Favorites editor, quick add/star/delete.
-  6. **History & Activity Timeline:** Searchable domain history with 1-tap Clear Last Hour / Clear All.
-  7. **Downloads Manager:** Routes web downloads through Android `DownloadManager` with tracking list.
-  8. **AES-256 Encrypted Password Vault (`VaultStorage.kt`):** Hardware-backed Android Keystore `EncryptedSharedPreferences`, optional `BiometricPrompt` lock, password generator, and clipboard copy.
-  9. **Settings, AI Assistant Vault & JSON Backup:** Built-in Local Offline Page Summarizer + Keystore-encrypted keys for Gemini, OpenAI, Anthropic Claude, OpenRouter & Ollama (`Saved in Android Keystore` + `Test` diagnostics), Setup Guide relaunch, and full workspace JSON export.
-- **Release Packaging Hardening:** Added complete R8 ProGuard keep/dontwarn rules (`proguard-rules.pro`) for Tink crypto annotations so minified release APKs build cleanly.
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/split-view.png" alt="BrexSearch Split View & Sidebar Favorites" width="100%" /><br />
+      <strong>Spatial Workspaces & Multi-Pane Split View</strong><br />
+      <sub>Resizable side-by-side panes, combined Split Pills, 4-column Favorites & live autotype.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/member-id.png" alt="BrexSearch Setup Guide & 3D Editorial Member ID Card" width="100%" /><br />
+      <strong>4-Step Setup & 3D Editorial Member ID Card</strong><br />
+      <sub>Flippable passport card with live tilt glare, Obsidian/Cobalt/Editorial finishes & PNG share.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/color-dial.png" alt="OKLab Space Color & Theme Dial" width="100%" /><br />
+      <strong>Perceptual OKLab 0–11 Rotary Color Dial</strong><br />
+      <sub>Right-anchored frosted tint dial, 8 paired swatches, Auto/Dark/Light look & glass controls.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/decks-studio.png" alt="BrexSearch Decks Studio" width="100%" /><br />
+      <strong>Decks Studio & Encrypted AI Sidecar</strong><br />
+      <sub>Synthesize active workspace tabs into editable slide decks alongside local or cloud AI.</sub>
+    </td>
+  </tr>
+</table>
 
-### Desktop Alignment (`v1.0.39`)
-- Synchronized desktop workspace manifests (`Cargo.toml`, `frontend/package.json`, `BrexSearchSetup.iss`, `crates/brex_app/build.rs`), Member ID card labels (`V1.0.39`), and `What's New` headings to `v1.0.39`.
+---
 
-## Quick Build
+## Features
 
-### Windows 11/10 x64
-Prerequisites: Rust (`rustc`), MSVC Build Tools / Windows SDK (`rc.exe`), CMake & Ninja, Node.js & npm, and Inno Setup 6 (`ISCC.exe` for installer builds).
+| Capability | Windows (`BrexSearch` & `BrexSearch Lite`) | Android (`com.brexther.brexsearch`) |
+| :--- | :--- | :--- |
+| **Workspaces & Split View** | OKLab-tinted Spaces, 4-col Favorites grid (hover `×` remove + unload without unpinning), `Read Later`, 2–4 pane resizable Split View | Bottom 48dp gesture pill (tap Omnibox, swipe L/R tabs, swipe up Tab Sheet, long-press actions) + tablet 6-col Favorites grid |
+| **Privacy Shield & Blocker** | Request/tracker blocking, click-tracker URL stripping (`fbclid`, `gclid`, `ttclid`), HTTPS-First upgrades, per-site whitelists | Native `shouldInterceptRequest` ad/tracker/cryptominer filter (`Off` / `Standard` / `Strict`), CSS cosmetic hiding & YouTube pre-roll skip |
+| **Appearance & Wallpapers** | Generative **Orbital Wallpapers** (`Eclipse Noir`, `Zenith Ivory`, `Terracotta Orbit`, `Lunar Slate`), Dusk darkening & frosted glass | Shared Orbital Canvas wallpapers, adaptive Dark/Light system bars & centered tablet/landscape layout (`640dp` max width) |
+| **Member ID & Setup** | 4-step first-run onboarding + interactive 3D tilt/flip Editorial Member ID with clipboard PNG copy & `1080×1600` download | Matching 4-step Setup Guide + AGSL `RuntimeShader` 3D tilt/flip Member ID with native Android `FileProvider` PNG sharing |
+| **AI, Vault & Utilities** | Offline page summarizer + Windows DPAPI-encrypted keys (Gemini, OpenAI, Anthropic, OpenRouter, Ollama), SQLite vault, Decks Studio | Offline summarizer + Android Keystore `EncryptedSharedPreferences`, optional Biometric lock, 9-module Management Hub & in-app updater |
+
+---
+
+## Size & Performance Engineering
+
+Introduced in `v1.0.42`, BrexSearch pairs a lightweight **Windows Lite** WebView2 target with aggressive dead-code removal, Rust LTO symbol stripping, single-locale CEF staging, React code-splitting, and Android R8 shrinking:
+
+| Artifact / Metric | Baseline (`v1.0.41`) | Optimized (`v1.0.42`) | Change |
+| :--- | ---: | ---: | ---: |
+| **Windows Lite Executable (`BrexSearchLite.exe`)** | 429.44 MB unpacked | **5.22 MB** (`5,468,672` B) | **-98.8%** |
+| **Windows Lite Portable ZIP / Installer** | 189.78 MB / 171.06 MB | **2.44 MB** / **4.03 MB** | **-98.7%** / **-97.6%** |
+| **Windows CEF Setup (`en-US.pak` + `lzma2/ultra64`)** | 171.06 MB (`179,372,140` B) | **127.99 MB** (`134,203,347` B) | **-25.2%** |
+| **Native Backend Core (`BrexSearch.dll`)** | 11.16 MB (`11,706,880` B) | **5.80 MB** (`6,079,488` B) | **-48.0%** |
+| **CEF Locales Staged** | 50.53 MB (220 `.pak` files) | **0.58 MB** (1 `en-US.pak`) | **-98.8%** |
+| **Frontend Initial Bundle (`app.js`)** | 441.86 KB (124.39 KB gzip) | **307.08 KB** (94.17 KB gzip) | **-30.5%** |
+| **Android Release APK** | 2.11 MB (`2,208,146` B) | **1.87 MB** (`1,962,218` B) | **-11.1%** |
+
+---
+
+## What's New in v1.0.42
+
+- **New Windows Lite Edition (`crates/brex_app/src/lite_main.rs`, `webview_lite.rs`):** Dual-engine `cef-engine` / `lite-webview2` Cargo architecture backed by Windows' built-in Edge WebView2 Runtime — producing a **5.22 MB** standalone binary, **2.44 MB** portable ZIP, and **4.03 MB** installer with zero external `.dll`/`.pak` runtime payload.
+- **Standalone CEF Size Reduction (`Cargo.toml`, `build.rs`, `BrexSearchSetup.iss`):** Enabled `opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, and `strip = "symbols"`, staged only `en-US.pak` by default (`BREX_CEF_LOCALES`), switched Inno Setup to `lzma2/ultra64`, and removed 4 dead crates (`brex_extensions`, `brex_profiles`, `brex_security`, `brex_sync`) plus 3 unreferenced image assets.
+- **Modular Bridge Refactor (`crates/brex_app/src/bridge/`):** Split the 6,363-line `bridge/mod.rs` monolith into 8 single-responsibility submodules (`mod.rs`, `types.rs`, `messages.rs`, `commands.rs`, `tabs.rs`, `scripts.rs`, `agent.rs`, `tests.rs`).
+- **Frontend Code-Splitting & Responsive Polish (`vite.config.ts`, `App.tsx`, `StageSurface.tsx`, `shell.css`, `modals.css`):** Lazy-loaded secondary modals and internal pages via `React.lazy()` + `<Suspense>`, stripped console/debugger calls in production, and added mobile/tablet drawer layouts plus `@media (pointer: coarse)` hit targets.
+- **Android APK Shrinking & Tablet Polish (`build.gradle.kts`, `proguard-rules.pro`, `HomeScreen.kt`, `MainActivity.kt`):** Added `resourceConfigurations += listOf("en")` and R8 `-repackageclasses` + log stripping (`resources.arsc` cut to `107,336` bytes), centered wide layouts (`BoxWithConstraints` 6-column Favorites on tablets), and bumped bottom bar touch targets to `48dp`.
+
+<details>
+<summary><strong>Previous Releases: v1.0.41, v1.0.40 & v1.0.39 Changelogs</strong></summary>
+
+### v1.0.41 — Favorites Management, Gesture Mobile UI & Android Updater
+- **Windows Favorites Removal & Unloading:** Added hover `×` remove buttons on `.pin-square` tiles, Favorite-aware context menu actions, and `unload_pinned_tab` so closing an active Favorite destroys its live Chromium webview and returns it to sleep without unpinning.
+- **Search-Browser-Style Mobile Pill & Vertical Tab Sheet (`MainActivity.kt`, `OverlaysAndSheets.kt`):** Single floating gesture bar (tap Omnibox, swipe L/R across tabs, swipe up Tab Sheet, long-press Quick Actions), scrollable Space chips, swipe-to-dismiss rows, and WebView lifecycle leak fixes.
+- **Android GitHub Auto-Updater (`AppUpdateManager.kt`):** Checks `BrextherFx/brexsearch/releases/latest`, verifies SHA-256 against `CHECKSUMS.txt`, and installs signed APKs via `FileProvider`.
+
+### v1.0.40 — shadcn/Aceternity UI, Editorial Member ID & Split View Stability
+- **UI Polish:** Zinc neutral surfaces, moving-border search composer beams, specular headers, and redesigned Editorial Poster 3D Member ID cards on both Windows and Android with `1080×1600` PNG sharing.
+- **Split View Stability (`brex_chromium`):** Implemented `BrexLifeSpanHandler::do_close` for embedded Alloy views so closing a split pane or live tab destroys only its child HWND cleanly, plus smooth proportional flex divider resizing (`setPointerCapture`).
+
+### v1.0.39 — Native Android Launch & Contrast Fixes
+- Shipped the 9-module Jetpack Compose Management Hub (`ShieldEngine`, Keystore `VaultStorage`, Userscripts, Passwords, Downloads, Backup), Edge-to-Edge system bar synchronization, and R8 Tink rules.
+
+</details>
+
+---
+
+## Build from Source
+
+### Windows 10/11 x64 — Lite Edition (WebView2, ~4 MB)
+Prerequisites: Rust (`rustc`), MSVC Build Tools / Windows SDK (`rc.exe`), Node.js & npm, and Inno Setup 6 (`ISCC.exe` for installer packaging).
 
 ```powershell
 cd BrexSearch
-.\scripts\fetch-cef.ps1
-Push-Location frontend; npm install; npm run build; Pop-Location
-cargo test --workspace
-cargo build --release -p brex_app
+.\scripts\build-lite.ps1
 ```
 
-For full Windows installer + portable ZIP packaging:
-
+### Windows 10/11 x64 — Standalone Chromium (CEF 158)
 ```powershell
+cd BrexSearch
+.\scripts\fetch-cef.ps1
 .\scripts\build-release.ps1
 ```
 
@@ -91,11 +155,13 @@ For full Windows installer + portable ZIP packaging:
 Prerequisites: JDK 21 and Android SDK (`platforms;android-35`, `build-tools;35.0.0`).
 
 ```powershell
-cd BrexSearch/android
-.\gradlew.bat testDebugUnitTest assembleDebug assembleRelease
+cd BrexSearch\android
+.\gradlew.bat testDebugUnitTest assembleDebug assembleRelease --no-daemon
 ```
 
-APKs output to `android/app/build/outputs/apk/debug/app-debug.apk` and `android/app/build/outputs/apk/release/app-release.apk`.
+APKs output to `android\app\build\outputs\apk\debug\app-debug.apk` and `android\app\build\outputs\apk\release\app-release.apk`.
+
+---
 
 ## Documentation
 

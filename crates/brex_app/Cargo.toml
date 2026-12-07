@@ -4,21 +4,31 @@ version.workspace = true
 edition.workspace = true
 build = "build.rs"
 
+[features]
+default = ["cef-engine"]
+cef-engine = ["dep:cef", "dep:brex_chromium"]
+lite-webview2 = ["dep:webview2-com"]
+
 [lib]
 name = "BrexSearch"
 crate-type = ["cdylib", "rlib"]
 path = "src/lib.rs"
 
+[[bin]]
+name = "BrexSearchLite"
+path = "src/lite_main.rs"
+required-features = ["lite-webview2"]
+
 [dependencies]
 anyhow.workspace = true
 brex_browser = { path = "../brex_browser" }
-brex_chromium = { path = "../brex_chromium" }
+brex_chromium = { path = "../brex_chromium", optional = true }
 brex_core = { path = "../brex_core" }
 brex_data = { path = "../brex_data" }
 brex_ipc = { path = "../brex_ipc" }
 brex_services = { path = "../brex_services" }
 brex_win = { path = "../brex_win" }
-cef.workspace = true
+cef = { workspace = true, optional = true }
 chrono.workspace = true
 html-escape.workspace = true
 rfd.workspace = true
@@ -27,7 +37,9 @@ serde_json.workspace = true
 tokio.workspace = true
 url.workspace = true
 uuid.workspace = true
+webview2-com = { workspace = true, optional = true }
 windows = { workspace = true, features = [
+    "Foundation",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",

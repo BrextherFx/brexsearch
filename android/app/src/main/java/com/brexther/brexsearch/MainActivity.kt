@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -746,42 +747,47 @@ private fun BrowserNavBar(
     }
 
     CompositionLocalProvider(LocalContentColor provides capsuleInk) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    horizontal = 12.dp,
-                    vertical = if (navLayout == NavigationLayout.BOTTOM_ARC) 8.dp else 6.dp,
-                ),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center,
         ) {
-            AnimatedVisibility(visible = !tab.isHome && tab.canGoBack) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 620.dp)
+                    .padding(
+                        horizontal = 12.dp,
+                        vertical = if (navLayout == NavigationLayout.BOTTOM_ARC) 8.dp else 6.dp,
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AnimatedVisibility(visible = !tab.isHome && tab.canGoBack) {
+                    Surface(
+                        color = capsuleBg,
+                        contentColor = capsuleInk,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, capsuleBorder),
+                        shadowElevation = 8.dp,
+                        modifier = Modifier.size(48.dp).clickable(onClick = onBack),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = capsuleInk, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+
+                // Search-Browser-inspired Gesture Floating Address Pill:
+                // Tap -> Omnibox | Swipe L/R -> Walk tabs | Swipe Up -> Vertical Tab Sheet | Long-Press -> Quick Actions
                 Surface(
                     color = capsuleBg,
                     contentColor = capsuleInk,
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(1.dp, capsuleBorder),
-                    shadowElevation = 8.dp,
-                    modifier = Modifier.size(44.dp).clickable(onClick = onBack),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = capsuleInk, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-
-            // Search-Browser-inspired Gesture Floating Address Pill:
-            // Tap -> Omnibox | Swipe L/R -> Walk tabs | Swipe Up -> Vertical Tab Sheet | Long-Press -> Quick Actions
-            Surface(
-                color = capsuleBg,
-                contentColor = capsuleInk,
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, capsuleBorder),
-                shadowElevation = 10.dp,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(46.dp)
+                    shadowElevation = 10.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
                     .graphicsLayer { translationX = dragOffsetX * 0.28f }
                     .combinedClickable(
                         onClick = onOpenOmnibox,
@@ -927,7 +933,7 @@ private fun BrowserNavBar(
                 border = BorderStroke(1.dp, capsuleBorder),
                 shadowElevation = 8.dp,
                 modifier = Modifier
-                    .height(44.dp)
+                    .height(48.dp)
                     .combinedClickable(
                         onClick = onTabsClick,
                         onLongClick = {
@@ -937,7 +943,7 @@ private fun BrowserNavBar(
                     ),
             ) {
                 Box(
-                    modifier = Modifier.padding(horizontal = 13.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -956,12 +962,13 @@ private fun BrowserNavBar(
                 shape = RoundedCornerShape(999.dp),
                 border = BorderStroke(1.dp, capsuleBorder),
                 shadowElevation = 8.dp,
-                modifier = Modifier.size(44.dp).clickable(onClick = onOpenQuickActions),
+                modifier = Modifier.size(48.dp).clickable(onClick = onOpenQuickActions),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.MoreHoriz, contentDescription = "Actions", tint = capsuleInk, modifier = Modifier.size(19.dp))
                 }
             }
+        }
         }
     }
 }

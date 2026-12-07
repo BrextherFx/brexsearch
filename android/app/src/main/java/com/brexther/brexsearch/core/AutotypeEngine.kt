@@ -221,7 +221,7 @@ object AutotypeEngine {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 1800
                 readTimeout = 2000
-                setRequestProperty("User-Agent", "BrexSearch/1.0.41 Android")
+                setRequestProperty("User-Agent", "BrexSearch/1.0.42 Android")
             }
             conn.inputStream.bufferedReader().use { reader ->
                 val raw = reader.readText()

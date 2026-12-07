@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -107,19 +109,30 @@ fun HomeScreen(
         label = "beamShift",
     )
 
-    val favorites = bookmarks.filter { it.isFavorite || it.folder.equals("Favorites", ignoreCase = true) }.take(8)
+    val favorites = bookmarks.filter { it.isFavorite || it.folder.equals("Favorites", ignoreCase = true) }.take(12)
     val readLater = bookmarks.filter { it.folder.equals("Read Later", ignoreCase = true) }.take(4)
 
     Box(modifier = modifier.fillMaxSize()) {
         OrbitalWallpaper(theme = homeTheme, modifier = Modifier.fillMaxSize())
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isWide = maxWidth >= 600.dp
+            val favCols = if (isWide) 6 else 4
+            val horizontalPad = if (isWide) 28.dp else 18.dp
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = horizontalPad, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
             // Clean Header Bar: Space Pill | Shield Counter | Member ID Pass
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -308,10 +321,10 @@ fun HomeScreen(
 
             Spacer(Modifier.height(16.dp))
 
-            // 4-Column Quick Favorites Dock
+            // Responsive Favorites Dock (4 cols on phone, 6 cols on tablet/landscape)
             if (favorites.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    favorites.chunked(4).forEach { row ->
+                    favorites.chunked(favCols).forEach { row ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -357,7 +370,7 @@ fun HomeScreen(
                                     }
                                 }
                             }
-                            repeat(4 - row.size) {
+                            repeat(favCols - row.size) {
                                 Spacer(Modifier.weight(1f))
                             }
                         }
@@ -438,6 +451,8 @@ fun HomeScreen(
             }
 
             Spacer(Modifier.height(68.dp))
+                }
+            }
         }
     }
 }

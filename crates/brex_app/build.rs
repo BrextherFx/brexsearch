@@ -28,22 +28,6 @@ fn copy_if_needed(src: &Path, dst: &Path) {
     }
 }
 
-fn copy_dir_if_needed(src_dir: &Path, dst_dir: &Path) {
-    if !src_dir.is_dir() {
-        return;
-    }
-    let _ = fs::create_dir_all(dst_dir);
-    if let Ok(entries) = fs::read_dir(src_dir) {
-        for entry in entries.flatten() {
-            let sp = entry.path();
-            let dp = dst_dir.join(entry.file_name());
-            if sp.is_file() {
-                copy_if_needed(&sp, &dp);
-            }
-        }
-    }
-}
-
 fn find_rc_exe() -> Option<PathBuf> {
     let kits = Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
     if !kits.is_dir() {
@@ -81,8 +65,12 @@ fn main() {
     let ico_path = repo_root.join("assets").join("icons").join("Search.ico");
     let app_manifest = manifest_dir.join("app.manifest");
 
-    // 1. Compile Search.ico + VERSIONINFO into BrexSearch.dll (cdylib only, avoids test runner conflicts)
-    let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "1.0.41".to_string());
+    println!("cargo::rerun-if-env-changed=BREX_CEF_LOCALES");
+    let has_cef_engine = env::var_os("CARGO_FEATURE_CEF_ENGINE").is_some();
+    let has_lite_webview2 = env::var_os("CARGO_FEATURE_LITE_WEBVIEW2").is_some();
+
+    // 1. Compile Search.ico + VERSIONINFO into BrexSearch.dll (CEF) and BrexSearchLite.exe (Lite)
+    let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "1.0.42".to_string());
     let parts: Vec<u16> = version
         .split('.')
         .filter_map(|s| s.parse().ok())
@@ -90,6 +78,11 @@ fn main() {
         .take(4)
         .collect();
     let v_commas = format!("{},{},{},{}", parts[0], parts[1], parts[2], parts[3]);
+    let orig_name = if has_lite_webview2 && !has_cef_engine {
+        "BrexSearchLite.exe"
+    } else {
+        "BrexSearch.dll"
+    };
 
     let rc_content = format!(
         r#"#include <winres.h>
@@ -100,7 +93,7 @@ fn main() {
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
- FILETYPE 0x2L
+ FILETYPE 0x1L
  FILESUBTYPE 0x0L
 BEGIN
     BLOCK "StringFileInfo"
@@ -108,10 +101,10 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName", "BrexSearch Contributors"
-            VALUE "FileDescription", "BrexSearch Chromium Engine Module"
+            VALUE "FileDescription", "BrexSearch Browser"
             VALUE "FileVersion", "{version}"
             VALUE "InternalName", "BrexSearch"
-            VALUE "OriginalFilename", "BrexSearch.dll"
+            VALUE "OriginalFilename", "{orig_name}"
             VALUE "ProductName", "BrexSearch"
             VALUE "ProductVersion", "{version}"
         END
@@ -134,35 +127,51 @@ END
             .arg(&rc_path)
             .status();
         if matches!(status, Ok(st) if st.success()) && res_path.is_file() {
-            println!("cargo::rustc-link-arg-cdylib={}", res_path.display());
+            if has_cef_engine {
+                println!("cargo::rustc-link-arg-cdylib={}", res_path.display());
+            }
+            if has_lite_webview2 {
+                println!(
+                    "cargo::rustc-link-arg-bin=BrexSearchLite={}",
+                    res_path.display()
+                );
+            }
         }
     }
 
-    // 2. Stage Chromium's sandbox bootstrap executable, manifest, and CEF runtime beside BrexSearch.dll in target/<profile>/
-    if let Some(target_dir) = find_profile_dir(&out_dir) {
-        let cef_dir = env::var("CEF_PATH")
-            .map(PathBuf::from)
-            .map(|p| if p.is_absolute() { p } else { repo_root.join(p) })
-            .unwrap_or_else(|_| repo_root.join("third_party").join("cef"));
-        copy_if_needed(&cef_dir.join("bootstrap.exe"), &target_dir.join("BrexSearch.exe"));
-        copy_if_needed(&app_manifest, &target_dir.join("BrexSearch.exe.manifest"));
-        for file in [
-            "chrome_100_percent.pak",
-            "chrome_200_percent.pak",
-            "chrome_elf.dll",
-            "d3dcompiler_47.dll",
-            "dxcompiler.dll",
-            "icudtl.dat",
-            "libcef.dll",
-            "resources.pak",
-            "v8_context_snapshot.bin",
-            "vk_swiftshader.dll",
-            "vk_swiftshader_icd.json",
-            "vulkan-1.dll",
-        ] {
-            copy_if_needed(&cef_dir.join(file), &target_dir.join(file));
+    // 2. Stage Chromium's sandbox bootstrap executable + runtime beside BrexSearch.dll ONLY when `cef-engine` is enabled.
+    //    Stage only requested locales (default: en-US.pak) instead of all 220 locale packs (~50 MB saved).
+    if has_cef_engine {
+        if let Some(target_dir) = find_profile_dir(&out_dir) {
+            let cef_dir = env::var("CEF_PATH")
+                .map(PathBuf::from)
+                .map(|p| if p.is_absolute() { p } else { repo_root.join(p) })
+                .unwrap_or_else(|_| repo_root.join("third_party").join("cef"));
+            copy_if_needed(&cef_dir.join("bootstrap.exe"), &target_dir.join("BrexSearch.exe"));
+            copy_if_needed(&app_manifest, &target_dir.join("BrexSearch.exe.manifest"));
+            for file in [
+                "chrome_100_percent.pak",
+                "chrome_200_percent.pak",
+                "chrome_elf.dll",
+                "d3dcompiler_47.dll",
+                "dxcompiler.dll",
+                "icudtl.dat",
+                "libcef.dll",
+                "resources.pak",
+                "v8_context_snapshot.bin",
+                "vk_swiftshader.dll",
+                "vk_swiftshader_icd.json",
+                "vulkan-1.dll",
+            ] {
+                copy_if_needed(&cef_dir.join(file), &target_dir.join(file));
+            }
+            let locale_list = env::var("BREX_CEF_LOCALES").unwrap_or_else(|_| "en-US.pak".to_string());
+            let dst_locales = target_dir.join("locales");
+            let _ = fs::create_dir_all(&dst_locales);
+            for loc in locale_list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                copy_if_needed(&cef_dir.join("locales").join(loc), &dst_locales.join(loc));
+            }
         }
-        copy_dir_if_needed(&cef_dir.join("locales"), &target_dir.join("locales"));
     }
 
     // 3. Embed compiled Vite React shell bundle (`frontend/dist`) into OUT_DIR/frontend_assets.rs

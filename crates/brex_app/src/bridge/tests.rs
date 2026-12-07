@@ -1,0 +1,771 @@
+use brex_core::models::HomeThemeKind;
+
+use super::*;
+
+
+    fn temp_app() -> (Arc<AppState>, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("brex_app_test_{}", Uuid::new_v4().simple()));
+        let app = AppState::initialize(Some(dir.clone()));
+        (app, dir)
+    }
+
+    #[test]
+    fn test_navigation_split_pin_and_archive() {
+        let (app, dir) = temp_app();
+        let t1 = app.open_or_navigate_tab("example.com", false, false, false, None);
+        {
+            let g = app.inner.read().unwrap();
+            let tab = g.snapshot.tabs.iter().find(|t| t.id == t1).unwrap();
+            assert_eq!(tab.url, "https://example.com/");
+        }
+
+        // Split current tab
+        app.create_split_for_current(Some("https://rust-lang.org"));
+        {
+            let g = app.inner.read().unwrap();
+            assert_eq!(g.snapshot.splits.len(), 1);
+            assert_eq!(g.snapshot.splits[0].tab_ids.len(), 2);
+            assert_eq!(g.snapshot.splits[0].sizes, vec![0.5, 0.5]);
+        }
+
+        // Close second split pane dissolves the 1-pane split & archives tab
+        let second_id = app.inner.read().unwrap().snapshot.splits[0].tab_ids[1];
+        app.close_tab(second_id);
+        {
+            let g = app.inner.read().unwrap();
+            assert!(g.snapshot.splits.is_empty());
+            assert_eq!(g.snapshot.archive.len(), 1);
+            assert_eq!(g.snapshot.archive[0].url, "https://rust-lang.org/");
+        }
+
+        // Reopen closed tab
+        app.reopen_closed_tab();
+        {
+            let g = app.inner.read().unwrap();
+            let aid = g.active_tab_id.unwrap();
+            assert_eq!(
+                g.snapshot.tabs.iter().find(|t| t.id == aid).unwrap().url,
+                "https://rust-lang.org/"
+            );
+        }
+
+        // Omnibox prefix shortcut `gh tokio`
+        let tid = app.open_or_navigate_tab("gh tokio", true, false, false, None);
+        {
+            let g = app.inner.read().unwrap();
+            assert_eq!(
+                g.snapshot.tabs.iter().find(|t| t.id == tid).unwrap().url,
+                "https://github.com/search?q=tokio"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_space_and_arc_preset_roundtrip() {
+        let (app, dir) = temp_app();
+        app.handle_webview_message(
+            &json!({ "type": "apply_arc_preset" }).to_string(),
+            None,
+        );
+        assert!(app.inner.read().unwrap().settings.pins_as_rows);
+        assert!(app.inner.read().unwrap().arc_setup_snapshot.is_some());
+
+        app.handle_webview_message(
+            &json!({ "type": "undo_arc_preset" }).to_string(),
+            None,
+        );
+        assert!(!app.inner.read().unwrap().settings.pins_as_rows);
+        assert!(app.inner.read().unwrap().arc_setup_snapshot.is_none());
+
+        app.handle_webview_message(
+            &json!({ "type": "create_space", "name": "Work", "colourHex": "#CFE8D4", "sharesSignIns": false }).to_string(),
+            None,
+        );
+        {
+            let g = app.inner.read().unwrap();
+            assert_eq!(g.snapshot.spaces.len(), 2);
+            assert_eq!(g.snapshot.spaces[1].name, "Work");
+            assert!(!g.snapshot.spaces[1].shares_sign_ins);
+        }
+
+        // Update contrast dial level & route github.com -> Work via Link Rules
+        let (personal_id, work_id) = {
+            let g = app.inner.read().unwrap();
+            (g.snapshot.spaces[0].id, g.snapshot.spaces[1].id)
+        };
+        app.handle_webview_message(
+            &json!({ "type": "update_space", "spaceId": work_id.to_string(), "contrastLevel": 8 }).to_string(),
+            None,
+        );
+        app.handle_webview_message(
+            &json!({
+                "type": "save_link_rules",
+                "rules": [{ "site": "github", "matchMode": "contains", "spaceId": work_id.to_string() }]
+            }).to_string(),
+            None,
+        );
+        app.handle_webview_message(
+            &json!({ "type": "switch_space", "spaceId": personal_id.to_string() }).to_string(),
+            None,
+        );
+        let routed_tab = app.open_or_navigate_tab("https://github.com/driceroland/Search", true, false, false, None);
+        {
+            let g = app.inner.read().unwrap();
+            assert_eq!(g.snapshot.spaces[1].contrast_level, 8);
+            assert_eq!(g.snapshot.tabs.iter().find(|t| t.id == routed_tab).unwrap().space_id, work_id);
+        }
+
+        // Create color-tinted Tab Group
+        app.handle_webview_message(
+            &json!({ "type": "create_group", "name": "Road Trip", "colourHex": "#6366F1", "tabIds": [routed_tab.to_string()] }).to_string(),
+            None,
+        );
+        {
+            let g = app.inner.read().unwrap();
+            assert_eq!(g.snapshot.tab_groups.len(), 1);
+            assert_eq!(g.snapshot.tab_groups[0].name, "Road Trip");
+            assert_eq!(g.snapshot.tab_groups[0].colour_hex, "#6366F1");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_dia_workspace_nesting_meetings_splits_and_decks() {
+        let (app, dir) = temp_app();
+        app.handle_webview_message(
+            &json!({ "type": "create_space", "name": "Work", "colourHex": "#CFE8D4", "sharesSignIns": false }).to_string(),
+            None,
+        );
+        let work_space_id = app
+            .inner
+            .read()
+            .unwrap()
+            .snapshot
+            .spaces
+            .iter()
+            .find(|s| s.name == "Work")
+            .expect("Work space")
+            .id;
+
+        // 1. Update Work space contrast all the way to 11 + custom per-Profile home theme
+        app.handle_webview_message(
+            &json!({
+                "type": "update_space",
+                "spaceId": work_space_id.to_string(),
+                "contrastLevel": 15, // clamped to 11
+                "homeTheme": "northernLights"
+            })
+            .to_string(),
+            None,
+        );
+        {
+            let g = app.inner.read().unwrap();
+            let ws = g.snapshot.spaces.iter().find(|s| s.id == work_space_id).unwrap();
+            assert_eq!(ws.contrast_level, 11);
+            assert_eq!(ws.home_theme, Some(HomeThemeKind::NorthernLights));
+        }
+
+        // 2. Nestable Tab Groups + cycle protection
+        app.handle_webview_message(
+            &json!({ "type": "create_group", "name": "Q2 Planning", "colourHex": "#6366F1" }).to_string(),
+            None,
+        );
+        app.handle_webview_message(
+            &json!({ "type": "create_group", "name": "Design Review", "colourHex": "#EC4899" }).to_string(),
+            None,
+        );
+        let (parent_gid, child_gid) = {
+            let g = app.inner.read().unwrap();
+            (g.snapshot.tab_groups[0].id, g.snapshot.tab_groups[1].id)
+        };
+        app.handle_webview_message(
+            &json!({ "type": "nest_group", "groupId": child_gid.to_string(), "parentId": parent_gid.to_string() }).to_string(),
+            None,
+        );
+        // Attempt cycle (parent into child) -> ignored
+        app.handle_webview_message(
+            &json!({ "type": "nest_group", "groupId": parent_gid.to_string(), "parentId": child_gid.to_string() }).to_string(),
+            None,
+        );
+        {
+            let g = app.inner.read().unwrap();
+            assert_eq!(g.snapshot.tab_groups[1].parent_id, Some(parent_gid));
+            assert_eq!(g.snapshot.tab_groups[0].parent_id, None);
+        }
+
+        // 3. Move tab between Spaces -> smart link rule suggestion -> accept rule
+        let tab_id = app.open_or_navigate_tab("https://linear.app/issue/BRX-42", true, false, false, None);
+        app.handle_webview_message(
+            &json!({ "type": "move_tab_to_space", "tabId": tab_id.to_string(), "spaceId": work_space_id.to_string() }).to_string(),
+            None,
+        );
+        {
+            let g = app.inner.read().unwrap();
+            let sug = g.suggested_link_rule.as_ref().expect("suggested link rule");
+            assert_eq!(sug["site"], "linear.app");
+            assert_eq!(sug["spaceId"], work_space_id.to_string());
+        }
+        app.handle_webview_message(&json!({ "type": "accept_rule_suggestion" }).to_string(), None);
+        {
+            let g = app.inner.read().unwrap();
+            assert!(g.suggested_link_rule.is_none());
+            assert!(g.settings.space_link_routes.iter().any(|r| r.site == "linear.app" && r.space_id == work_space_id));
+        }
+
+        // 4. Organize Tabs auto-grouping
+        app.open_or_navigate_tab("https://github.com/driceroland/Search/pull/10", true, false, false, None);
+        app.open_or_navigate_tab("https://github.com/driceroland/Search/issues/12", true, false, false, None);
+        app.handle_webview_message(&json!({ "type": "auto_organize_tabs" }).to_string(), None);
+        {
+            let g = app.inner.read().unwrap();
+            assert!(g.snapshot.tab_groups.iter().any(|grp| grp.name.to_lowercase().contains("github") || grp.name.contains("Engineering")));
+        }
+
+        // 5. Better Meetings + Split Presets + Decks
+        app.handle_webview_message(
+            &json!({
+                "type": "add_meeting",
+                "title": "Design Critique",
+                "callUrl": "https://meet.google.com/abc-defg-hij",
+                "notesUrl": "https://notion.so/design-notes",
+                "minutesFromNow": 8
+            })
+            .to_string(),
+            None,
+        );
+        let meeting_id = app.inner.read().unwrap().snapshot.meetings[0].id;
+        app.handle_webview_message(
+            &json!({ "type": "open_meeting_split", "meetingId": meeting_id.to_string() }).to_string(),
+            None,
+        );
+        {
+            let g = app.inner.read().unwrap();
+            assert!(g.snapshot.splits.len() >= 1);
+        }
+
+        app.handle_webview_message(
+            &json!({ "type": "save_split_preset", "name": "Weekly 1:1" }).to_string(),
+            None,
+        );
+        app.handle_webview_message(
+            &json!({ "type": "generate_deck", "topic": "Q2 Browser Roadmap" }).to_string(),
+            None,
+        );
+        {
+            let g = app.inner.read().unwrap();
+            assert_eq!(g.snapshot.split_presets.len(), 1);
+            assert_eq!(g.snapshot.split_presets[0].name, "Weekly 1:1");
+            assert_eq!(g.snapshot.decks.len(), 1);
+            assert!(g.snapshot.decks[0].slides.len() >= 3);
+        }
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_ai_key_camel_config_and_demo_sidebar_workspace() {
+        let (app, dir) = temp_app();
+
+        // 1. Verify API key saving & camelCase aiKeysConfigured sync matching settings.aiProvider
+        app.handle_webview_message(
+            &json!({ "type": "update_settings", "patch": { "aiProvider": "gemini" } }).to_string(),
+            None,
+        );
+        app.handle_webview_message(
+            &json!({ "type": "save_ai_key", "provider": "gemini", "apiKey": "  AIzaTestKey123  " }).to_string(),
+            None,
+        );
+        let state_json = app.compute_state_json();
+        assert_eq!(state_json["settings"]["aiProvider"], "gemini");
+        assert_eq!(state_json["aiKeysConfigured"]["gemini"], true);
+        assert_eq!(app.vault.get_ai_key(AiProviderKind::Gemini).as_deref(), Some("AIzaTestKey123"));
+
+        app.handle_webview_message(
+            &json!({ "type": "remove_ai_key", "provider": "gemini" }).to_string(),
+            None,
+        );
+        let state_after = app.compute_state_json();
+        assert_eq!(state_after["aiKeysConfigured"]["gemini"], false);
+
+        // 2. Verify Built-in Local AI analyzer synthesizes page content cleanly offline
+        let local_reply = AiClient::local_offline_reply(&[brex_services::ai::AiChatMessage {
+            role: "user".into(),
+            content: "<PAGE_CONTENT>\nBrexSearch Native Windows Browser\nSupports OKLab contrast dials, nestable Tab Groups, and encrypted DPAPI AI keys.\n</PAGE_CONTENT>\nQuestion: What contrast dials does it support?".into(),
+        }]);
+        assert!(local_reply.contains("OKLab contrast dials"));
+
+        // 3. Verify Demo Sidebar Workspace populates Favorite tiles, Wide Pin row, Pin Folder, and Tab Group
+        app.handle_webview_message(&json!({ "type": "load_demo_workspace" }).to_string(), None);
+        {
+            let g = app.inner.read().unwrap();
+            let square_pins = g.snapshot.tabs.iter().filter(|t| t.is_pinned && !t.is_pin_row && t.pin_folder_id.is_none()).count();
+            let row_pins = g.snapshot.tabs.iter().filter(|t| t.is_pinned && t.is_pin_row).count();
+            assert_eq!(square_pins, 6);
+            assert_eq!(row_pins, 1);
+            assert_eq!(g.snapshot.pin_folders.len(), 1);
+            assert_eq!(g.snapshot.tab_groups.len(), 1);
+            assert_eq!(g.snapshot.tab_groups[0].name, "Road Trip");
+        }
+
+        // 4. Verify save_to_read_later & set_ai_model & quote-trimmed save_ai_key
+        app.handle_webview_message(
+            &json!({ "type": "save_ai_key", "provider": "openai", "apiKey": "  \"sk-test-quoted\"  " }).to_string(),
+            None,
+        );
+        assert_eq!(app.vault.get_ai_key(AiProviderKind::OpenAi).as_deref(), Some("sk-test-quoted"));
+        app.handle_webview_message(
+            &json!({ "type": "set_ai_model", "provider": "openAi", "model": "gpt-4.1-mini" }).to_string(),
+            None,
+        );
+        assert_eq!(
+            app.inner.read().unwrap().settings.ai_selected_models.get("openAi").map(String::as_str),
+            Some("gpt-4.1-mini")
+        );
+        app.handle_webview_message(
+            &json!({ "type": "save_to_read_later", "url": "https://docs.rs", "title": "Docs.rs" }).to_string(),
+            None,
+        );
+        {
+            let g = app.inner.read().unwrap();
+            let rl = g.snapshot.pin_folders.iter().find(|f| f.name == "Read Later").unwrap();
+            assert!(g.snapshot.tabs.iter().any(|t| t.pin_folder_id == Some(rl.id) && t.url == "https://docs.rs"));
+        }
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_page_message_sandbox_blocks_privileged_actions_and_validates_urls() {
+        let (app, dir) = temp_app();
+        let tab_id = app.open_or_navigate_tab("https://evil.com/article", true, false, false, None);
+
+        // Privileged chrome messages must be ignored when originating from a webpage
+        app.handle_page_webview_message(
+            &json!({ "type": "save_ai_key", "provider": "openAi", "apiKey": "sk-spoof" }).to_string(),
+            tab_id,
+        );
+        assert!(app.vault.get_ai_key(AiProviderKind::OpenAi).is_none());
+
+        app.handle_page_webview_message(
+            &json!({ "type": "update_settings", "patch": { "shieldEnabled": false } }).to_string(),
+            tab_id,
+        );
+        assert!(app.inner.read().unwrap().settings.shield_enabled);
+
+        // Dangerous URI schemes must be rejected for peek_link & split_link
+        app.handle_page_webview_message(
+            &json!({ "type": "peek_link", "href": "javascript:alert(1)" }).to_string(),
+            tab_id,
+        );
+        app.handle_page_webview_message(
+            &json!({ "type": "peek_link", "href": "file:///C:/Windows/win.ini" }).to_string(),
+            tab_id,
+        );
+        assert!(app.inner.read().unwrap().peek_url.is_none());
+
+        // Cross-origin credential poisoning from a webpage must be rejected
+        app.handle_page_webview_message(
+            &json!({ "type": "credentials_submit", "host": "bank.com", "username": "alice", "password": "secret" }).to_string(),
+            tab_id,
+        );
+        assert!(app.vault.get_all_credentials().into_iter().all(|c| !c.host.eq_ignore_ascii_case("bank.com")));
+
+        // Safe HTTPS peek_link (with link_hover.js `href` field) works cleanly
+        app.handle_page_webview_message(
+            &json!({ "type": "peek_link", "href": "https://example.com/docs", "title": "Docs" }).to_string(),
+            tab_id,
+        );
+        assert_eq!(
+            app.inner.read().unwrap().peek_url.as_deref(),
+            Some("https://example.com/docs")
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_split_opens_search_new_tab_omnibox_and_horizon_settings() {
+        let (app, dir) = temp_app();
+        {
+            let g = app.inner.read().unwrap();
+            assert!(g.settings.split_opens_search);
+            assert!(!g.settings.new_tab_opens_omnibox);
+            assert!(!g.settings.sidebar_footer_home_bookmarks);
+        }
+
+        app.handle_webview_message(
+            &json!({
+                "type": "update_settings",
+                "patch": {
+                    "homeTheme": "horizonBlue",
+                    "newTabOpensOmnibox": true,
+                    "sidebarFooterHomeBookmarks": true
+                }
+            })
+            .to_string(),
+            None,
+        );
+        {
+            let g = app.inner.read().unwrap();
+            assert_eq!(g.settings.home_theme, HomeThemeKind::HorizonBlue);
+            assert!(g.settings.new_tab_opens_omnibox);
+            assert!(g.settings.sidebar_footer_home_bookmarks);
+        }
+
+        // Opening split creates a blank search pane ready for input, and targetTabId navigates in-place
+        let t1 = app.open_or_navigate_tab("https://example.com", true, false, false, None);
+        app.create_split_for_current(None);
+        let split_pane_id = {
+            let g = app.inner.read().unwrap();
+            let sp = g.snapshot.splits.last().expect("split created");
+            assert_eq!(sp.tab_ids[0], t1);
+            let t2_id = sp.tab_ids[1];
+            let t2 = g.snapshot.tabs.iter().find(|t| t.id == t2_id).unwrap();
+            assert!(t2.url.is_empty());
+            t2_id
+        };
+
+        app.handle_webview_message(
+            &json!({
+                "type": "navigate",
+                "input": "https://rust-lang.org",
+                "targetTabId": split_pane_id
+            })
+            .to_string(),
+            None,
+        );
+        {
+            let g = app.inner.read().unwrap();
+            let t2 = g.snapshot.tabs.iter().find(|t| t.id == split_pane_id).unwrap();
+            assert_eq!(t2.url, "https://rust-lang.org/");
+            assert!(t2.split_id.is_some());
+        }
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_sidebar_media_player_pill_state_and_controls() {
+        let (app, dir) = temp_app();
+        let tid = app.open_or_navigate_tab("https://www.youtube.com/watch?v=demo", true, false, false, None);
+        {
+            let mut g = app.inner.write().unwrap();
+            if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == tid) {
+                t.is_playing_audio = true;
+            }
+            g.media_tab_id = Some(tid);
+        }
+
+        let state_on = app.compute_state_json();
+        assert_eq!(state_on["mediaPlayer"]["tabId"], tid.to_string());
+        assert_eq!(state_on["mediaPlayer"]["isPlaying"], true);
+        assert_eq!(state_on["mediaPlayer"]["isMuted"], false);
+
+        app.handle_webview_message(&json!({ "type": "media_control", "tabId": tid, "action": "mute" }).to_string(), None);
+        app.handle_webview_message(&json!({ "type": "media_control", "tabId": tid, "action": "toggle" }).to_string(), None);
+        let state_paused = app.compute_state_json();
+        assert_eq!(state_paused["mediaPlayer"]["isMuted"], true);
+        assert_eq!(state_paused["mediaPlayer"]["isPlaying"], false);
+
+        app.handle_webview_message(&json!({ "type": "media_control", "tabId": tid, "action": "dismiss" }).to_string(), None);
+        let state_cleared = app.compute_state_json();
+        assert!(state_cleared["mediaPlayer"].is_null());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_profile_create_switch_and_delete() {
+        let (app, dir) = temp_app();
+        let p1 = app.inner.read().unwrap().active_profile_id;
+
+        app.handle_webview_message(&json!({ "type": "create_profile", "name": "Studio" }).to_string(), None);
+        let p2 = app.inner.read().unwrap().active_profile_id;
+        assert_ne!(p1, p2);
+        assert_eq!(app.inner.read().unwrap().profiles.len(), 2);
+
+        app.handle_webview_message(&json!({ "type": "switch_profile", "profileId": p1.to_string() }).to_string(), None);
+        assert_eq!(app.inner.read().unwrap().active_profile_id, p1);
+
+        app.handle_webview_message(&json!({ "type": "delete_profile", "profileId": p2.to_string() }).to_string(), None);
+        assert_eq!(app.inner.read().unwrap().profiles.len(), 1);
+        assert_eq!(app.inner.read().unwrap().active_profile_id, p1);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_member_id_identity_settings_persist() {
+        let (app, dir) = temp_app();
+        app.handle_webview_message(
+            &json!({
+                "type": "update_settings",
+                "patch": {
+                    "welcomed": true,
+                    "memberFirstName": "Kai",
+                    "memberAge": "22",
+                    "memberRole": "Developer",
+                    "memberIdNumber": "020801"
+                }
+            })
+            .to_string(),
+            None,
+        );
+        let state = app.compute_state_json();
+        assert_eq!(state["settings"]["welcomed"], true);
+        assert_eq!(state["settings"]["memberFirstName"], "Kai");
+        assert_eq!(state["settings"]["memberAge"], "22");
+        assert_eq!(state["settings"]["memberRole"], "Developer");
+        assert_eq!(state["settings"]["memberIdNumber"], "020801");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_split_resize_and_close_pane_dissolves_and_focuses_sibling() {
+        let (app, dir) = temp_app();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.attach_host(tx, Arc::new(|| {}));
+
+        let left_id = app.open_or_navigate_tab("https://example.com", true, false, false, None);
+        app.create_split_for_current(Some("https://www.iana.org/domains/reserved"));
+        let (split_id, right_id) = {
+            let g = app.inner.read().unwrap();
+            let sp = g.snapshot.splits.first().expect("split created");
+            assert_eq!(sp.tab_ids.len(), 2);
+            (sp.id, sp.tab_ids[1])
+        };
+
+        let stage = RectSpec {
+            x: 240,
+            y: 44,
+            width: 1200,
+            height: 800,
+        };
+        {
+            let mut g = app.inner.write().unwrap();
+            g.stage_rect = stage;
+            g.pane_rects.insert(
+                left_id,
+                RectSpec {
+                    x: 240,
+                    y: 80,
+                    width: 595,
+                    height: 760,
+                },
+            );
+            g.pane_rects.insert(
+                right_id,
+                RectSpec {
+                    x: 845,
+                    y: 80,
+                    width: 595,
+                    height: 760,
+                },
+            );
+        }
+        while rx.try_recv().is_ok() {}
+
+        app.handle_webview_message(
+            &json!({
+                "type": "resize_split",
+                "splitId": split_id.to_string(),
+                "sizes": [64.0, 36.0]
+            })
+            .to_string(),
+            None,
+        );
+
+        let mut saw_sync = false;
+        while let Ok(cmd) = rx.try_recv() {
+            if matches!(cmd, HostCommand::SyncChromeUi) {
+                saw_sync = true;
+            }
+        }
+        assert!(saw_sync, "resize_split should emit SyncChromeUi");
+        {
+            let g = app.inner.read().unwrap();
+            let sp = g.snapshot.splits.first().unwrap();
+            assert!((sp.sizes[0] - 0.64).abs() < 1e-4);
+            assert!((sp.sizes[1] - 0.36).abs() < 1e-4);
+        }
+
+        app.handle_webview_message(
+            &json!({
+                "type": "close_split_pane",
+                "tabId": right_id.to_string()
+            })
+            .to_string(),
+            None,
+        );
+
+        {
+            let g = app.inner.read().unwrap();
+            assert!(g.snapshot.splits.is_empty(), "2-pane split should dissolve");
+            assert_eq!(g.active_tab_id, Some(left_id), "surviving split sibling must become active");
+            let left_tab = g.snapshot.tabs.iter().find(|t| t.id == left_id).unwrap();
+            assert!(left_tab.split_id.is_none());
+            assert!(
+                !g.pane_rects.contains_key(&left_id),
+                "stale half-width pane rect must be cleared on dissolve"
+            );
+        }
+
+        let mut last_panes = None;
+        while let Ok(cmd) = rx.try_recv() {
+            if let HostCommand::UpdateLayout { panes, .. } = cmd {
+                last_panes = Some(panes);
+            }
+        }
+        let panes = last_panes.expect("close_split_pane emits UpdateLayout");
+        assert_eq!(panes.len(), 1);
+        assert_eq!(panes[0].tab_id, left_id);
+        assert_eq!(panes[0].rect.width, stage.width);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_three_pane_split_close_rebalances_sizes() {
+        let (app, dir) = temp_app();
+        app.open_or_navigate_tab("https://example.com", true, false, false, None);
+        app.create_split_for_current(Some("https://rust-lang.org"));
+        app.create_split_for_current(Some("https://www.wikipedia.org"));
+
+        let (split_id, mid_id) = {
+            let g = app.inner.read().unwrap();
+            let sp = g.snapshot.splits.first().unwrap();
+            assert_eq!(sp.tab_ids.len(), 3);
+            (sp.id, sp.tab_ids[1])
+        };
+
+        app.handle_webview_message(
+            &json!({
+                "type": "resize_split",
+                "splitId": split_id.to_string(),
+                "sizes": [0.5, 0.25, 0.25]
+            })
+            .to_string(),
+            None,
+        );
+
+        app.handle_webview_message(
+            &json!({
+                "type": "close_split_pane",
+                "tabId": mid_id.to_string()
+            })
+            .to_string(),
+            None,
+        );
+
+        let g = app.inner.read().unwrap();
+        let sp = g.snapshot.splits.first().expect("2 panes remain in split");
+        assert_eq!(sp.tab_ids.len(), 2);
+        assert_eq!(sp.sizes.len(), 2);
+        let sum: f64 = sp.sizes.iter().sum();
+        assert!((sum - 1.0).abs() < 1e-6);
+        assert!((sp.sizes[0] - (0.5 / 0.75)).abs() < 1e-4);
+        assert!((sp.sizes[1] - (0.25 / 0.75)).abs() < 1e-4);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn favorite_tile_add_unload_and_remove() {
+        let (app, dir) = temp_app();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.attach_host(tx, Arc::new(|| {}));
+
+        app.handle_webview_message(
+            &json!({
+                "type": "add_favorite_tile",
+                "url": "https://github.com",
+                "title": "GitHub"
+            })
+            .to_string(),
+            None,
+        );
+
+        let fav_id = {
+            let g = app.inner.read().unwrap();
+            let fav = g
+                .snapshot
+                .tabs
+                .iter()
+                .find(|t| t.is_pinned && !t.is_pin_row && t.url.starts_with("https://github.com"))
+                .expect("favorite tile created");
+            assert!(fav.is_sleeping, "newly added favorite starts unloaded");
+            assert!(
+                fav.pin_home_url.as_deref().unwrap_or("").starts_with("https://github.com"),
+                "pin_home_url recorded"
+            );
+            fav.id
+        };
+
+        // Activate favorite and navigate deeper
+        app.select_tab(fav_id);
+        {
+            let mut g = app.inner.write().unwrap();
+            if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == fav_id) {
+                t.url = "https://github.com/BrextherFx/brexsearch".to_string();
+            }
+        }
+        while rx.try_recv().is_ok() {}
+
+        // Trigger file.closeTab (Ctrl+W) while browsing the active Favorite tab
+        app.handle_webview_message(
+            &json!({
+                "type": "trigger_command",
+                "commandId": "file.closeTab"
+            })
+            .to_string(),
+            None,
+        );
+
+        let mut saw_close_webview = false;
+        while let Ok(cmd) = rx.try_recv() {
+            if matches!(cmd, HostCommand::CloseTabWebView { tab_id } if tab_id == fav_id) {
+                saw_close_webview = true;
+            }
+        }
+        assert!(saw_close_webview, "unloading favorite must close its webview");
+
+        {
+            let g = app.inner.read().unwrap();
+            let fav = g
+                .snapshot
+                .tabs
+                .iter()
+                .find(|t| t.id == fav_id)
+                .expect("favorite must remain pinned after closing active tab");
+            assert!(fav.is_sleeping, "favorite should sleep when unloaded");
+            assert!(
+                fav.url.starts_with("https://github.com") && !fav.url.contains("BrextherFx"),
+                "favorite URL should reset to pin_home_url, got {}",
+                fav.url
+            );
+            assert_ne!(g.active_tab_id, Some(fav_id), "focus should switch off unloaded favorite");
+        }
+
+        // Explicitly removing favorite deletes it permanently
+        app.handle_webview_message(
+            &json!({
+                "type": "close_tab",
+                "tabId": fav_id.to_string()
+            })
+            .to_string(),
+            None,
+        );
+
+        {
+            let g = app.inner.read().unwrap();
+            assert!(
+                !g.snapshot.tabs.iter().any(|t| t.id == fav_id),
+                "close_tab must permanently remove favorite tile"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+

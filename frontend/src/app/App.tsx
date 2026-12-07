@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef } from 'react';
 import {
   DevAndStyleBar,
   FindBar,
@@ -9,28 +9,56 @@ import { ResizeHandles } from '../components/ResizeHandles';
 import { AiSidePanel } from '../features/ai/AiSidePanel';
 import { StageSurface } from '../features/appearance/StageSurface';
 import { TopBar } from '../features/appearance/TopBar';
-import { DecksStudioModal } from '../features/decks/DecksStudioModal';
-import {
-  ConsentModal,
-  DownloadsPopoverModal,
-  LinkRulesModal,
-  MainMenuModal,
-  ProfilesModal,
-  QuitConfirmModal,
-  SiteControlModal,
-  ThemesModal,
-} from '../features/extensions/SecondaryModals';
-import { MeetingsModal } from '../features/meetings/MeetingsModal';
-import { WelcomeModal } from '../features/settings/WelcomeModal';
 import { Sidebar } from '../features/spaces/Sidebar';
-import { SpacesDialModal } from '../features/spaces/SpacesDialModal';
 import { OmniboxModal } from '../features/tabs/OmniboxModal';
-import { PeekModal, SwitcherModal } from '../features/tabs/SwitcherAndPeekModals';
 import { TabContextMenu } from '../features/tabs/TabContextMenu';
 import { useLayoutGeometrySync } from '../hooks/useLayoutGeometrySync';
 import { attachHostBridge, postToHost } from '../services/ipc';
 import { useBrowserStore } from '../stores/browserStore';
 import { isLauncherMode } from '../utils/browser';
+
+const DecksStudioModal = lazy(() =>
+  import('../features/decks/DecksStudioModal').then((m) => ({ default: m.DecksStudioModal })),
+);
+const MeetingsModal = lazy(() =>
+  import('../features/meetings/MeetingsModal').then((m) => ({ default: m.MeetingsModal })),
+);
+const SpacesDialModal = lazy(() =>
+  import('../features/spaces/SpacesDialModal').then((m) => ({ default: m.SpacesDialModal })),
+);
+const WelcomeModal = lazy(() =>
+  import('../features/settings/WelcomeModal').then((m) => ({ default: m.WelcomeModal })),
+);
+const PeekModal = lazy(() =>
+  import('../features/tabs/SwitcherAndPeekModals').then((m) => ({ default: m.PeekModal })),
+);
+const SwitcherModal = lazy(() =>
+  import('../features/tabs/SwitcherAndPeekModals').then((m) => ({ default: m.SwitcherModal })),
+);
+const ConsentModal = lazy(() =>
+  import('../features/extensions/SecondaryModals').then((m) => ({ default: m.ConsentModal })),
+);
+const DownloadsPopoverModal = lazy(() =>
+  import('../features/extensions/SecondaryModals').then((m) => ({ default: m.DownloadsPopoverModal })),
+);
+const LinkRulesModal = lazy(() =>
+  import('../features/extensions/SecondaryModals').then((m) => ({ default: m.LinkRulesModal })),
+);
+const MainMenuModal = lazy(() =>
+  import('../features/extensions/SecondaryModals').then((m) => ({ default: m.MainMenuModal })),
+);
+const ProfilesModal = lazy(() =>
+  import('../features/extensions/SecondaryModals').then((m) => ({ default: m.ProfilesModal })),
+);
+const QuitConfirmModal = lazy(() =>
+  import('../features/extensions/SecondaryModals').then((m) => ({ default: m.QuitConfirmModal })),
+);
+const SiteControlModal = lazy(() =>
+  import('../features/extensions/SecondaryModals').then((m) => ({ default: m.SiteControlModal })),
+);
+const ThemesModal = lazy(() =>
+  import('../features/extensions/SecondaryModals').then((m) => ({ default: m.ThemesModal })),
+);
 
 export function App() {
   const snapshot = useBrowserStore((s) => s.snapshot);
@@ -208,7 +236,7 @@ export function App() {
       <FindBar />
       <TabContextMenu />
       <ToastAndHoveredBubble />
-      {renderModal()}
+      <Suspense fallback={null}>{renderModal()}</Suspense>
     </>
   );
 }

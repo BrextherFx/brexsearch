@@ -1,34 +1,39 @@
 #![recursion_limit = "512"]
 
 pub mod bridge;
+#[cfg(feature = "cef-engine")]
 pub mod cef_host;
 pub mod ui;
+#[cfg(feature = "lite-webview2")]
+pub mod webview_lite;
 pub mod win32;
 
-use std::cell::RefCell;
-use std::ffi::c_void;
-use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+#[cfg(feature = "cef-engine")]
+mod cef_entry {
+    use std::cell::RefCell;
+    use std::ffi::c_void;
+    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
 
-use brex_chromium::{
-    initialize_browser_process, pump_cef_work, shutdown_cef, try_execute_subprocess,
-    AppBridgeConfig, BrexCefApp, CefRuntimeConfig, DefaultShellAssets, SharedAssetRegistry,
-};
-use brex_core::models::AppWindowRecord;
-use brex_win::hotkeys::GlobalHotKeyService;
-use brex_win::ipc::{AgentPipeServer, SingleInstancePipe};
-use brex_win::system::ProtocolRegistrationService;
-use brex_win::watchers::ScreenshotFolderWatcher;
-use tokio::sync::mpsc;
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    use brex_chromium::{
+        initialize_browser_process, pump_cef_work, shutdown_cef, try_execute_subprocess,
+        AppBridgeConfig, BrexCefApp, CefRuntimeConfig, DefaultShellAssets, SharedAssetRegistry,
+    };
+    use brex_core::models::AppWindowRecord;
+    use brex_win::hotkeys::GlobalHotKeyService;
+    use brex_win::ipc::{AgentPipeServer, SingleInstancePipe};
+    use brex_win::system::ProtocolRegistrationService;
+    use brex_win::watchers::ScreenshotFolderWatcher;
+    use tokio::sync::mpsc;
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 
-use crate::bridge::{AppState, HostCommand, WindowCmd};
-use crate::cef_host::{BrexShellAssetProvider, CefBrowserBridge};
-use crate::win32::{
-    apply_dwm_appearance, create_main_window, drag_move_window, drag_resize_window,
-    enable_per_monitor_v2_dpi, get_client_size, get_window_rect_tuple, is_window_zoomed,
-    run_message_loop, wake_window, WindowEvent,
-};
+    use crate::bridge::{AppState, HostCommand, WindowCmd};
+    use crate::cef_host::{BrexShellAssetProvider, CefBrowserBridge};
+    use crate::win32::{
+        apply_dwm_appearance, create_main_window, drag_move_window, drag_resize_window,
+        enable_per_monitor_v2_dpi, get_client_size, get_window_rect_tuple, is_window_zoomed,
+        run_message_loop, wake_window, WindowEvent,
+    };
 
 const HOTKEY_LAUNCHER_ID: i32 = 1;
 
@@ -554,3 +559,7 @@ fn ensure_app_dir_sandbox_acl() {
         .creation_flags(CREATE_NO_WINDOW)
         .status();
 }
+}
+
+#[cfg(feature = "cef-engine")]
+pub use cef_entry::RunWinMain;
