@@ -36,8 +36,10 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.ViewColumn
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.brexther.brexsearch.core.OkLabColor
+import com.brexther.brexsearch.core.UpdateState
 import com.brexther.brexsearch.core.UrlClassifier
 import com.brexther.brexsearch.model.BookmarkItem
 import com.brexther.brexsearch.model.BrowserSpace
@@ -74,6 +77,8 @@ fun HomeScreen(
     totalBlockedLifetime: Long,
     estimatedBytesSaved: Long,
     bookmarks: List<BookmarkItem>,
+    updateState: UpdateState,
+    dismissedUpdateVersion: String,
     onOpenOmnibox: () -> Unit,
     onNavigate: (String) -> Unit,
     onOpenSpacesStudio: () -> Unit,
@@ -83,6 +88,8 @@ fun HomeScreen(
     onToggleSplit: () -> Unit,
     onOpenManage: (ManagementSection) -> Unit,
     onOpenSetupGuide: () -> Unit,
+    onOpenUpdateSheet: () -> Unit,
+    onDismissUpdate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val cardBg = if (isDarkUi) Color(0xE0111114) else Color(0xF0FFFFFF)
@@ -189,7 +196,47 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(Modifier.height(34.dp))
+            val updateBannerInfo = when (updateState) {
+                is UpdateState.Available ->
+                    updateState.info.takeIf { it.versionName != dismissedUpdateVersion }?.let {
+                        "Update Available · v${it.versionName}" to "Tap to download & install"
+                    }
+                is UpdateState.Downloading ->
+                    "Downloading v${updateState.info.versionName}" to "${(updateState.progress * 100).toInt()}% complete"
+                is UpdateState.ReadyToInstall ->
+                    "v${updateState.info.versionName} Ready to Install" to "Tap to install APK"
+                else -> null
+            }
+
+            if (updateBannerInfo != null) {
+                Spacer(Modifier.height(14.dp))
+                Surface(
+                    color = spaceAccent.copy(alpha = if (isDarkUi) 0.22f else 0.14f),
+                    contentColor = inkPrimary,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, spaceAccent.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenUpdateSheet),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.SystemUpdate, null, tint = spaceAccent, modifier = Modifier.size(18.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(updateBannerInfo.first, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = inkPrimary)
+                            Text(updateBannerInfo.second, fontSize = 11.sp, color = inkMuted)
+                        }
+                        if (updateState is UpdateState.Available) {
+                            IconButton(onClick = onDismissUpdate, modifier = Modifier.size(26.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Dismiss update banner", tint = inkMuted, modifier = Modifier.size(15.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(26.dp))
 
             // Clean Minimal Brand Emblem (B mark)
             Surface(
@@ -390,7 +437,7 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(Modifier.height(80.dp))
+            Spacer(Modifier.height(68.dp))
         }
     }
 }

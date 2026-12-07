@@ -233,7 +233,7 @@ data class MemberIdentity(
     val firstName: String = "",
     val age: String = "",
     val role: String = "Developer",
-    val memberIdNumber: String = "020040",
+    val memberIdNumber: String = "020041",
     val cardVariant: String = "editorial",
     val mintedAt: Long = 0L,
 ) {
@@ -265,6 +265,8 @@ data class AppSettings(
     val whitelistedHosts: List<String> = emptyList(),
     val totalBlockedLifetime: Long = 0L,
     val estimatedBytesSaved: Long = 0L,
+    val autoCheckUpdates: Boolean = true,
+    val dismissedUpdateVersion: String = "",
     val identity: MemberIdentity = MemberIdentity(),
 )
 

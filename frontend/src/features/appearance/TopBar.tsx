@@ -156,6 +156,17 @@ export function TopBar() {
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {tabDisplayTitle(t)}
                   </span>
+                  <button
+                    type="button"
+                    className="tab-close-mini"
+                    title={t.isPinned ? 'Close Active Tab (Keep Favorite)' : 'Close Tab'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      postToHost({ type: t.isPinned ? 'unload_pinned_tab' : 'close_tab', tabId: t.id });
+                    }}
+                  >
+                    <X size={11} />
+                  </button>
                 </div>
               ))}
               <button
@@ -220,6 +231,21 @@ export function TopBar() {
               >
                 <Columns2 size={13} />
               </button>
+
+              {activeTab?.isPinned && (
+                <button
+                  type="button"
+                  className="icon-btn topbar-close-pinned-btn"
+                  title="Close active Favorite tab (keeps Favorite pinned · Ctrl+W)"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    postToHost({ type: 'unload_pinned_tab', tabId: activeTab.id });
+                  }}
+                >
+                  <X size={12} />
+                  <span>Close Tab</span>
+                </button>
+              )}
             </div>
           )}
         </div>

@@ -9,8 +9,17 @@ export function WhatsNewPage() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Sparkles size={24} style={{ color: 'var(--accent)' }} />
           <h2 style={{ fontSize: 24, fontWeight: 700 }}>
-            What&apos;s New in BrexSearch {snapshot?.version || '1.0.40'}
+            What&apos;s New in BrexSearch {snapshot?.version || '1.0.41'}
           </h2>
+        </div>
+
+        <div className="card-section">
+          <h3 style={{ fontSize: 15, fontWeight: 600 }}>Favorites Management &amp; Active Tab Unloading</h3>
+          <p style={{ color: 'var(--text-secondary)' }}>
+            Hover any Favorite tile to remove it with one click, right-click for the full Favorite
+            context menu, or click <strong>Close Tab</strong> / press <strong>Ctrl+W</strong> while browsing a Favorite
+            to unload the live Chromium tab back to sleep without losing your pinned Favorite.
+          </p>
         </div>
 
         <div className="card-section">

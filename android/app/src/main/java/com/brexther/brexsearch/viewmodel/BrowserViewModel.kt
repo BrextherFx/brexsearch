@@ -10,10 +10,14 @@ import android.webkit.WebStorage
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.brexther.brexsearch.BrexSearchApp
+import com.brexther.brexsearch.BuildConfig
 import com.brexther.brexsearch.core.AiAssistantEngine
+import com.brexther.brexsearch.core.AppUpdateManager
 import com.brexther.brexsearch.core.AutotypeEngine
 import com.brexther.brexsearch.core.BlockVerdict
 import com.brexther.brexsearch.core.ClickTrackerStripper
+import com.brexther.brexsearch.core.ReleaseUpdateInfo
+import com.brexther.brexsearch.core.UpdateState
 import com.brexther.brexsearch.core.UrlClassifier
 import com.brexther.brexsearch.model.AiMessage
 import com.brexther.brexsearch.model.AiProviderKind
@@ -67,6 +71,8 @@ data class BrowserUiState(
     val showSpaceColorStudio: Boolean = false,
     val showTabsSheet: Boolean = false,
     val showShieldInspector: Boolean = false,
+    val showQuickActionsSheet: Boolean = false,
+    val showUpdateSheet: Boolean = false,
     val showManagementHub: Boolean = false,
     val managementSection: ManagementSection = ManagementSection.SHIELD,
     val showAiSheet: Boolean = false,
@@ -83,6 +89,7 @@ data class BrowserUiState(
     val cacheBytes: Long = 0L,
     val keySaveStatus: Map<AiProviderKind, Boolean> = emptyMap(),
     val keyTestOutput: String = "",
+    val updateState: UpdateState = UpdateState.Idle,
     val toastMessage: String? = null,
 ) {
     val activeSpace: BrowserSpace
@@ -105,7 +112,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _uiState = MutableStateFlow(createInitialState())
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
+    private val currentAppVersion: String = BuildConfig.VERSION_NAME.substringBefore("-")
     private var suggestJob: Job? = null
+    private var updateJob: Job? = null
+
+    init {
+        if (_uiState.value.workspace.settings.autoCheckUpdates) {
+            checkForUpdates(userInitiated = false)
+        }
+    }
 
     private fun createInitialState(): BrowserUiState {
         val loaded = repository.loadWorkspace()
@@ -412,6 +427,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             cmd.startsWith("/spaces") -> setShowSpaceColorStudio(true)
             cmd.startsWith("/tabs") -> setShowTabsSheet(true)
             cmd.startsWith("/split") -> toggleSplitView()
+            cmd.startsWith("/update") -> {
+                setShowUpdateSheet(true)
+                checkForUpdates(userInitiated = true)
+            }
             cmd.startsWith("/bookmarks") -> openManagement(ManagementSection.BOOKMARKS)
             cmd.startsWith("/history") -> openManagement(ManagementSection.HISTORY)
             cmd.startsWith("/downloads") -> openManagement(ManagementSection.DOWNLOADS)
@@ -475,6 +494,22 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun setShowTabsSheet(show: Boolean) {
         _uiState.update { it.copy(showTabsSheet = show) }
+    }
+
+    fun setShowQuickActionsSheet(show: Boolean) {
+        _uiState.update { it.copy(showQuickActionsSheet = show) }
+    }
+
+    fun switchAdjacentTab(delta: Int): Boolean {
+        val state = _uiState.value
+        val tabs = state.spaceTabs
+        if (tabs.size <= 1 || delta == 0) return false
+        val currentIdx = tabs.indexOfFirst { it.id == state.activeTab.id }
+        if (currentIdx < 0) return false
+        val targetIdx = (currentIdx + delta).coerceIn(0, tabs.lastIndex)
+        if (targetIdx == currentIdx) return false
+        selectTab(tabs[targetIdx].id)
+        return true
     }
 
     fun newTab(url: String = "brex://home") {
@@ -1100,4 +1135,102 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             engine = _uiState.value.workspace.settings.defaultSearchEngine,
             remoteSuggestions = _uiState.value.remoteSuggestions,
         )
+
+    // ---- In-App GitHub Release Software Updater ----
+
+    fun setShowUpdateSheet(show: Boolean) {
+        _uiState.update { it.copy(showUpdateSheet = show) }
+    }
+
+    fun dismissUpdateBanner() {
+        val avail = _uiState.value.updateState as? UpdateState.Available ?: return
+        updateSettings { it.copy(dismissedUpdateVersion = avail.info.versionName) }
+    }
+
+    fun checkForUpdates(userInitiated: Boolean) {
+        if (_uiState.value.updateState is UpdateState.Downloading) {
+            if (userInitiated) setShowUpdateSheet(true)
+            return
+        }
+        updateJob?.cancel()
+        if (userInitiated) {
+            _uiState.update { it.copy(updateState = UpdateState.Checking) }
+        }
+        updateJob = viewModelScope.launch {
+            val result = AppUpdateManager.checkLatestRelease(
+                currentVersion = currentAppVersion,
+                preferDebug = BuildConfig.DEBUG,
+            )
+            result.fold(
+                onSuccess = { info ->
+                    if (info == null) {
+                        if (userInitiated) {
+                            _uiState.update { it.copy(updateState = UpdateState.UpToDate(currentAppVersion)) }
+                        } else if (_uiState.value.updateState is UpdateState.Checking) {
+                            _uiState.update { it.copy(updateState = UpdateState.Idle) }
+                        }
+                    } else {
+                        _uiState.update { it.copy(updateState = UpdateState.Available(info)) }
+                    }
+                },
+                onFailure = { err ->
+                    if (userInitiated) {
+                        _uiState.update {
+                            it.copy(updateState = UpdateState.Error(err.message ?: "Unable to check GitHub Releases"))
+                        }
+                    }
+                },
+            )
+        }
+    }
+
+    fun startUpdateDownload(infoOverride: ReleaseUpdateInfo? = null) {
+        val info = infoOverride ?: when (val st = _uiState.value.updateState) {
+            is UpdateState.Available -> st.info
+            is UpdateState.ReadyToInstall -> st.info
+            else -> return
+        }
+        if (_uiState.value.updateState is UpdateState.Downloading) return
+        updateJob?.cancel()
+        _uiState.update {
+            it.copy(updateState = UpdateState.Downloading(info, progress = 0f, bytesDownloaded = 0L, totalBytes = info.apkSizeBytes))
+        }
+        updateJob = viewModelScope.launch {
+            val res = AppUpdateManager.downloadUpdateApk(
+                context = app,
+                info = info,
+                currentVersion = currentAppVersion,
+            ) { progress, downloaded, total ->
+                _uiState.update {
+                    it.copy(
+                        updateState = UpdateState.Downloading(
+                            info = info,
+                            progress = progress,
+                            bytesDownloaded = downloaded,
+                            totalBytes = total,
+                        )
+                    )
+                }
+            }
+            res.fold(
+                onSuccess = { file ->
+                    _uiState.update { it.copy(updateState = UpdateState.ReadyToInstall(info, file.absolutePath)) }
+                    showToast("Update v${info.versionName} downloaded — ready to install")
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(updateState = UpdateState.Error(err.message ?: "APK download failed", info.htmlUrl))
+                    }
+                },
+            )
+        }
+    }
+
+    fun installReadyUpdate(context: Context) {
+        val ready = _uiState.value.updateState as? UpdateState.ReadyToInstall ?: return
+        val started = AppUpdateManager.launchApkInstaller(context, File(ready.apkFilePath))
+        if (!started) {
+            showToast("Allow 'Install unknown apps' for BrexSearch, then tap Install Update")
+        }
+    }
 }

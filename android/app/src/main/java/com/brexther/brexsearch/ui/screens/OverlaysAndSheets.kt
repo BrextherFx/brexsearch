@@ -1,5 +1,7 @@
 package com.brexther.brexsearch.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,10 +12,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -21,31 +23,43 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,18 +67,23 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,9 +94,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -86,14 +108,15 @@ import androidx.compose.ui.window.DialogProperties
 import com.brexther.brexsearch.core.OkLabColor
 import com.brexther.brexsearch.core.OmniboxSuggestion
 import com.brexther.brexsearch.core.SuggestionKind
+import com.brexther.brexsearch.core.UpdateState
 import com.brexther.brexsearch.core.UrlClassifier
 import com.brexther.brexsearch.model.AiMessage
 import com.brexther.brexsearch.model.AiProviderKind
 import com.brexther.brexsearch.model.AppSettings
 import com.brexther.brexsearch.model.BlockedEvent
+import com.brexther.brexsearch.model.BookmarkItem
 import com.brexther.brexsearch.model.BrowserSpace
 import com.brexther.brexsearch.model.BrowserTab
-import com.brexther.brexsearch.model.ManagementSection
 import com.brexther.brexsearch.model.ShieldLevel
 import com.brexther.brexsearch.viewmodel.ReaderDocument
 
@@ -185,9 +208,9 @@ fun OmniboxOverlay(
                     }
                 }
 
-                // Quick slash command pills
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("/shield", "/manage", "/ai", "/id", "/split").forEach { cmd ->
+                // Quick slash command pills (scrollable on narrow phones)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf("/shield", "/manage", "/ai", "/id", "/split", "/tabs", "/update")) { cmd ->
                         FilterChip(
                             selected = text.startsWith(cmd),
                             onClick = { onSubmit(cmd) },
@@ -240,11 +263,13 @@ fun TabsSwitcherSheet(
     spaces: List<BrowserSpace>,
     activeSpace: BrowserSpace,
     tabs: List<BrowserTab>,
+    bookmarks: List<BookmarkItem>,
     activeTabId: String,
     canReopenClosed: Boolean,
     onDismiss: () -> Unit,
     onSelectSpace: (String) -> Unit,
     onSelectTab: (String) -> Unit,
+    onNavigateFavorite: (String) -> Unit,
     onNewTab: (Boolean) -> Unit,
     onCloseTab: (String) -> Unit,
     onPinTab: (String) -> Unit,
@@ -254,10 +279,23 @@ fun TabsSwitcherSheet(
     onOpenColorStudio: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    val accentColor = Color(OkLabColor.parseArgb(activeSpace.accentHex))
+    val pinnedTabs = tabs.filter { it.isPinned }
+    val favBookmarks = bookmarks.filter {
+        (it.isFavorite || it.folder.equals("Favorites", ignoreCase = true)) &&
+            pinnedTabs.none { pt -> pt.url.equals(it.url, ignoreCase = true) }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -266,8 +304,11 @@ fun TabsSwitcherSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Spaces & Tabs (${tabs.size})", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column {
+                    Text("Spaces & Tabs (${tabs.size})", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                    Text("Swipe any tab left to close · Drag bottom bar to walk tabs", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (canReopenClosed) {
                         IconButton(onClick = onReopenClosed) {
                             Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Reopen closed tab")
@@ -277,13 +318,13 @@ fun TabsSwitcherSheet(
                         Icon(Icons.Rounded.Bedtime, contentDescription = "Sleep idle tabs")
                     }
                     IconButton(onClick = onOpenColorStudio) {
-                        Text("🎨", fontSize = 16.sp)
+                        Icon(Icons.Rounded.Palette, contentDescription = "Space Color Studio", tint = accentColor)
                     }
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                spaces.forEach { sp ->
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(spaces, key = { it.id }) { sp ->
                     val selected = sp.id == activeSpace.id
                     FilterChip(
                         selected = selected,
@@ -293,78 +334,162 @@ fun TabsSwitcherSheet(
                 }
             }
 
+            // Search Browser–inspired Pinned Favorites letter strip
+            if (pinnedTabs.isNotEmpty() || favBookmarks.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(pinnedTabs, key = { "pin_${it.id}" }) { pt ->
+                        val active = pt.id == activeTabId
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.width(50.dp).clickable { onSelectTab(pt.id) },
+                        ) {
+                            Surface(
+                                color = if (active) accentColor.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = accentColor,
+                                border = BorderStroke(1.2.dp, if (active) accentColor else MaterialTheme.colorScheme.outline),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = if (pt.isHome) "B" else pt.title.take(1).uppercase(),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 16.sp,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(3.dp))
+                            Text(pt.title, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    items(favBookmarks.take(8), key = { "fav_${it.id}" }) { bm ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.width(50.dp).clickable { onNavigateFavorite(bm.url) },
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                                contentColor = accentColor,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = bm.title.take(1).uppercase(),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 16.sp,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(3.dp))
+                            Text(bm.title, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+
             LazyColumn(
-                modifier = Modifier.height(310.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 360.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(tabs, key = { it.id }) { tab ->
-                    val isCurrent = tab.id == activeTabId
-                    Surface(
-                        color = if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        border = BorderStroke(
-                            1.2.dp,
-                            if (isCurrent) MaterialTheme.colorScheme.primary else Color.Transparent,
-                        ),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth().clickable { onSelectTab(tab.id) },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    key(tab.id) {
+                        val isCurrent = tab.id == activeTabId
+                        val dismissState = rememberSwipeToDismissBoxState(
+                            confirmValueChange = { v ->
+                                if (v == SwipeToDismissBoxValue.EndToStart) {
+                                    onCloseTab(tab.id)
+                                    true
+                                } else false
+                            },
+                        )
+
+                        SwipeToDismissBox(
+                            state = dismissState,
+                            enableDismissFromStartToEnd = false,
+                            enableDismissFromEndToStart = true,
+                            backgroundContent = {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xFFDC2626).copy(alpha = 0.85f))
+                                        .padding(horizontal = 18.dp),
+                                    contentAlignment = Alignment.CenterEnd,
+                                ) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Close tab", tint = Color.White)
+                                }
+                            },
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(OkLabColor.parseArgb(activeSpace.accentHex)).copy(alpha = 0.22f)),
-                                contentAlignment = Alignment.Center,
+                            Surface(
+                                color = if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                border = BorderStroke(
+                                    1.2.dp,
+                                    if (isCurrent) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                ),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth().clickable { onSelectTab(tab.id) },
                             ) {
-                                Text(
-                                    text = if (tab.isHome) "B" else tab.title.take(1).uppercase(),
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Text(tab.title, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    if (tab.isSleeping) {
-                                        Text("💤", fontSize = 11.sp)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(accentColor.copy(alpha = 0.22f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = if (tab.isHome) "B" else tab.title.take(1).uppercase(),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
                                     }
-                                    if (tab.isPrivate) {
-                                        Icon(Icons.Rounded.Lock, null, modifier = Modifier.size(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Text(tab.title, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            if (tab.isSleeping) {
+                                                Text("💤", fontSize = 11.sp)
+                                            }
+                                            if (tab.isPrivate) {
+                                                Icon(Icons.Rounded.Lock, null, modifier = Modifier.size(12.dp))
+                                            }
+                                            if (tab.isSplitActive) {
+                                                Icon(Icons.Rounded.ViewColumn, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(13.dp))
+                                            }
+                                        }
+                                        Text(
+                                            text = if (tab.isHome) "Orbital Home" else UrlClassifier.extractHost(tab.url).ifBlank { tab.url },
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
-                                    if (tab.isSplitActive) {
-                                        Icon(Icons.Rounded.ViewColumn, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(13.dp))
+                                    IconButton(onClick = { onMuteTab(tab.id) }, modifier = Modifier.size(32.dp)) {
+                                        Icon(
+                                            if (tab.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                            null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                    IconButton(onClick = { onPinTab(tab.id) }, modifier = Modifier.size(32.dp)) {
+                                        Icon(
+                                            Icons.Rounded.PushPin,
+                                            null,
+                                            tint = if (tab.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                    IconButton(onClick = { onCloseTab(tab.id) }, modifier = Modifier.size(32.dp)) {
+                                        Icon(Icons.Rounded.Close, null, modifier = Modifier.size(16.dp))
                                     }
                                 }
-                                Text(
-                                    text = if (tab.isHome) "Orbital Home" else tab.url,
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            IconButton(onClick = { onMuteTab(tab.id) }, modifier = Modifier.size(32.dp)) {
-                                Icon(
-                                    if (tab.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                    null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                            IconButton(onClick = { onPinTab(tab.id) }, modifier = Modifier.size(32.dp)) {
-                                Icon(
-                                    Icons.Rounded.PushPin,
-                                    null,
-                                    tint = if (tab.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                            IconButton(onClick = { onCloseTab(tab.id) }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Rounded.Close, null, modifier = Modifier.size(16.dp))
                             }
                         }
                     }
@@ -383,7 +508,275 @@ fun TabsSwitcherSheet(
                     Text("Private Tab")
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PillQuickActionsSheet(
+    tab: BrowserTab,
+    isBookmarked: Boolean,
+    onDismiss: () -> Unit,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    onReload: () -> Unit,
+    onHome: () -> Unit,
+    onShareUrl: () -> Unit,
+    onPinTab: () -> Unit,
+    onBookmarkToggle: () -> Unit,
+    onReadLater: () -> Unit,
+    onReaderMode: () -> Unit,
+    onSplitToggle: () -> Unit,
+    onFindInPage: () -> Unit,
+    onDesktopToggle: () -> Unit,
+    onDuskToggle: () -> Unit,
+    onAiClick: () -> Unit,
+    onShieldClick: () -> Unit,
+    onColorStudio: () -> Unit,
+    onMemberId: () -> Unit,
+    onManageClick: () -> Unit,
+    onUpdateCheck: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (tab.isHome) "BrexSearch Actions" else tab.title.ifBlank { UrlClassifier.extractHost(tab.url) },
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (tab.isHome) "Swipe bottom bar left/right to walk tabs · up for Tab Sheet" else UrlClassifier.extractHost(tab.url).ifBlank { tab.url },
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // Transport bar: Back / Forward / Reload / Home / Share
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { onDismiss(); onBack() }, enabled = tab.canGoBack || !tab.isHome) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                    IconButton(onClick = { onDismiss(); onForward() }, enabled = tab.canGoForward) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Forward")
+                    }
+                    IconButton(onClick = { onDismiss(); onReload() }) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Reload")
+                    }
+                    IconButton(onClick = { onDismiss(); onHome() }) {
+                        Icon(Icons.Rounded.Home, contentDescription = "Home")
+                    }
+                    IconButton(onClick = { onDismiss(); onShareUrl() }, enabled = !tab.isHome) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Share URL")
+                    }
+                }
+            }
+
+            val itemsList = listOf(
+                Triple(Icons.Rounded.AutoAwesome, "Ask AI") { onDismiss(); onAiClick() },
+                Triple(Icons.Rounded.Shield, "Shield") { onDismiss(); onShieldClick() },
+                Triple(Icons.Rounded.ViewColumn, if (tab.isSplitActive) "Exit Split" else "Split View") { onDismiss(); onSplitToggle() },
+                Triple(Icons.Rounded.PushPin, if (tab.isPinned) "Unpin" else "Pin Tab") { onDismiss(); onPinTab() },
+                Triple(if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, if (isBookmarked) "Bookmarked" else "Bookmark") { onDismiss(); onBookmarkToggle() },
+                Triple(Icons.AutoMirrored.Rounded.MenuBook, "Reader") { onDismiss(); onReaderMode() },
+                Triple(Icons.Rounded.Search, "Find") { onDismiss(); onFindInPage() },
+                Triple(Icons.Rounded.DesktopWindows, if (tab.desktopMode) "Mobile" else "Desktop") { onDismiss(); onDesktopToggle() },
+                Triple(Icons.Rounded.Palette, "Space Dial") { onDismiss(); onColorStudio() },
+                Triple(Icons.Rounded.Badge, "Member ID") { onDismiss(); onMemberId() },
+                Triple(Icons.Rounded.SystemUpdate, "Updates") { onDismiss(); onUpdateCheck() },
+                Triple(Icons.Rounded.Tune, "Manager") { onDismiss(); onManageClick() },
+            )
+
+            itemsList.chunked(4).forEach { row ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { (icon, label, action) ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f).clickable(onClick = action),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 11.dp, horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
+                                Text(label, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = { onDismiss(); onReadLater() }, modifier = Modifier.weight(1f), enabled = !tab.isHome) {
+                    Text("Save Read Later", fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = { onDismiss(); onDuskToggle() }, modifier = Modifier.weight(1f)) {
+                    Text("Toggle Dusk Dark", fontSize = 12.sp)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppUpdateSheet(
+    currentVersion: String,
+    updateState: UpdateState,
+    onDismiss: () -> Unit,
+    onCheckUpdates: () -> Unit,
+    onStartDownload: () -> Unit,
+    onInstallApk: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Rounded.SystemUpdate, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+                Column {
+                    Text("Software Updates", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                    Text("Installed: v$currentVersion · GitHub Releases", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            when (updateState) {
+                is UpdateState.Idle -> {
+                    Text("Check GitHub Releases (BrextherFx/brexsearch) for the latest verified Android build.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Button(onClick = onCheckUpdates, modifier = Modifier.fillMaxWidth()) {
+                        Text("Check for Updates")
+                    }
+                }
+                is UpdateState.Checking -> {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.4.dp)
+                        Text("Checking latest GitHub release…", fontSize = 13.5.sp)
+                    }
+                }
+                is UpdateState.UpToDate -> {
+                    Surface(
+                        color = Color(0x1E22C55E),
+                        contentColor = Color(0xFF22C55E),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Rounded.CheckCircle, null, tint = Color(0xFF22C55E))
+                            Text("BrexSearch v${updateState.currentVersion} is up to date.", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        }
+                    }
+                    OutlinedButton(onClick = onCheckUpdates, modifier = Modifier.fillMaxWidth()) {
+                        Text("Check Again")
+                    }
+                }
+                is UpdateState.Available -> {
+                    val info = updateState.info
+                    Text("v$currentVersion → v${info.versionName} (${info.apkAssetName})", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp),
+                    ) {
+                        Text(
+                            text = info.releaseNotes,
+                            fontSize = 12.5.sp,
+                            modifier = Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = onStartDownload, modifier = Modifier.weight(1f)) {
+                            Text("Download APK (${"%.1f MB".format(info.apkSizeBytes / (1024.0 * 1024.0))})")
+                        }
+                        OutlinedButton(onClick = {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.htmlUrl)))
+                        }) {
+                            Text("GitHub")
+                        }
+                    }
+                }
+                is UpdateState.Downloading -> {
+                    Text("Downloading v${updateState.info.versionName}… ${(updateState.progress * 100).toInt()}%", fontWeight = FontWeight.SemiBold)
+                    LinearProgressIndicator(
+                        progress = { updateState.progress.coerceIn(0.02f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(5.dp),
+                    )
+                    Text(
+                        "${"%.1f".format(updateState.bytesDownloaded / (1024.0 * 1024.0))} MB / ${"%.1f".format(updateState.totalBytes / (1024.0 * 1024.0))} MB",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                is UpdateState.ReadyToInstall -> {
+                    Text("v${updateState.info.versionName} downloaded and verified cleanly.", fontWeight = FontWeight.Bold, color = Color(0xFF22C55E))
+                    Button(onClick = onInstallApk, modifier = Modifier.fillMaxWidth()) {
+                        Text("Install Update Now")
+                    }
+                }
+                is UpdateState.Error -> {
+                    Text(updateState.message, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = onCheckUpdates, modifier = Modifier.weight(1f)) {
+                            Text("Retry")
+                        }
+                        OutlinedButton(onClick = {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateState.fallbackUrl)))
+                        }) {
+                            Text("Open Releases")
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
@@ -403,10 +796,16 @@ fun ShieldInspectorSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isWhitelisted = activeHost.isNotEmpty() && settings.whitelistedHosts.any { it.equals(activeHost, ignoreCase = true) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -447,8 +846,8 @@ fun ShieldInspectorSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column {
-                            Text("Shield for $activeHost", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Shield for $activeHost", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(if (isWhitelisted) "Site is trusted / paused" else "Blocking ads, trackers & telemetry", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(
@@ -539,10 +938,16 @@ fun AiAssistantSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var input by remember { mutableStateOf("") }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .imePadding(),
             verticalArrangement = Arrangement.spacedBy(10.dp),

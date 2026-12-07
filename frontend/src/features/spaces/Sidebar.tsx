@@ -38,6 +38,8 @@ export function Sidebar() {
   const snapshot = useBrowserStore((s) => s.snapshot);
   const openModal = useBrowserStore((s) => s.openModal);
   const dragTabId = useBrowserStore((s) => s.dragTabId);
+  const setDragTabId = useBrowserStore((s) => s.setDragTabId);
+  const setContextMenu = useBrowserStore((s) => s.setContextMenu);
   const resizerActive = useRef(false);
   const [addingFav, setAddingFav] = useState(false);
   const [favUrl, setFavUrl] = useState('');
@@ -247,16 +249,60 @@ export function Sidebar() {
         >
           {favTabs.length > 0 ? (
             <div className="pin-grid">
-              {favTabs.map((t) => (
-                <button
-                  key={t.id}
-                  className={`pin-square ${t.id === snapshot.activeTabId ? 'is-active' : ''}`}
-                  title={tabDisplayTitle(t)}
-                  onClick={() => postToHost({ type: 'select_tab', tabId: t.id, focusContent: true })}
-                >
-                  <Favicon url={t.url} fallbackTitle={t.title} size={17} />
-                </button>
-              ))}
+              {favTabs.map((t) => {
+                const isActive = t.id === snapshot.activeTabId;
+                const isAwake = !t.isSleeping && isLiveWebUrl(t.url);
+                const title = tabDisplayTitle(t);
+                return (
+                  <div
+                    key={t.id}
+                    role="button"
+                    tabIndex={0}
+                    draggable
+                    className={`pin-square ${isActive ? 'is-active' : ''} ${isAwake ? 'is-awake' : ''}`}
+                    title={`${title}${isAwake ? ' · Active (Ctrl+W to close tab)' : ''} · Right-click for options`}
+                    onDragStart={(e) => {
+                      setDragTabId(t.id);
+                      e.dataTransfer.setData('text/plain', t.id);
+                    }}
+                    onDragEnd={() => setDragTabId(null)}
+                    onClick={() => postToHost({ type: 'select_tab', tabId: t.id, focusContent: true })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        postToHost({ type: 'select_tab', tabId: t.id, focusContent: true });
+                      }
+                    }}
+                    onAuxClick={(e) => {
+                      if (e.button === 1) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        postToHost({ type: isAwake ? 'unload_pinned_tab' : 'close_tab', tabId: t.id });
+                      }
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setContextMenu({ tabId: t.id, x: e.clientX, y: e.clientY });
+                    }}
+                  >
+                    <Favicon url={t.url} fallbackTitle={t.title} size={17} />
+                    {isAwake && <span className="pin-square-live-dot" title="Active in memory" />}
+                    <button
+                      type="button"
+                      className="pin-square-remove"
+                      title={`Remove ${title} from Favorites`}
+                      aria-label={`Remove ${title} from Favorites`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        postToHost({ type: 'close_tab', tabId: t.id });
+                      }}
+                    >
+                      <X size={10} />
+                    </button>
+                  </div>
+                );
+              })}
               {favTabs.length < 12 && (
                 <button
                   type="button"

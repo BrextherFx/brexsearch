@@ -1,8 +1,8 @@
-# BrexSearch v1.0.40
+# BrexSearch v1.0.41
 
-**BrexSearch v1.0.40** ships **BrexSearch** for **Windows Desktop** (standalone **Chromium 158 / CEF** + **Rust** + **React/TypeScript**) and **Android** (native **Kotlin** + **Jetpack Compose** + **Material 3**).
+**BrexSearch v1.0.41** ships **BrexSearch** for **Windows Desktop** (standalone **Chromium 158 / CEF** + **Rust** + **React/TypeScript**) and **Android** (native **Kotlin** + **Jetpack Compose** + **Material 3**).
 
-On Windows, instead of depending on Microsoft Edge WebView2, BrexSearch bundles its own multi-process, hardware-accelerated Chromium runtime (`158.0.6+g23f1736+chromium-158.0.8127.89`). On Android (`android/`), BrexSearch delivers a frosted orbital browser powered by Chromium WebView, hardware-backed Android Keystore encryption, real-time ad/tracker blocking, a full Software & Browser Management Hub, a 4-step Setup Guide, and an interactive 3D Editorial Poster Member ID Card with pixel-identical PNG sharing.
+On Windows, instead of depending on Microsoft Edge WebView2, BrexSearch bundles its own multi-process, hardware-accelerated Chromium runtime (`158.0.6+g23f1736+chromium-158.0.8127.89`). On Android (`android/`), BrexSearch delivers a frosted orbital browser powered by Chromium WebView, hardware-backed Android Keystore encryption, real-time ad/tracker blocking, a full Software & Browser Management Hub, a 4-step Setup Guide, an in-app GitHub Releases updater, and an interactive 3D Editorial Poster Member ID Card with pixel-identical PNG sharing.
 
 ## Highlights
 
@@ -13,7 +13,21 @@ On Windows, instead of depending on Microsoft Edge WebView2, BrexSearch bundles 
 - **Generative Orbital Home Wallpapers (`OrbitalWallpaper`):** Crisp procedural orbital stipple-ring artworks (`Eclipse Noir`, `Zenith Ivory`, `Terracotta Orbit`, `Lunar Slate`) paired with adaptive contrast and live theme switching.
 - **OKLab Workspaces & Software Management:** Perceptual OKLab `0–11` rotary Space contrast & color dial, 8 paired swatches + custom colors, Auto/Dark/Light mode, interactive Split Views with draggable dividers, 4-column Favorites grid + `Read Later` / custom folders, Userscripts & Content Extensions engine, Site Permissions & Cache/Storage Cleaner, Biometric/Keystore Password Vault, Downloads & History managers, Offline + Cloud AI Assistant, and JSON workspace backup.
 
-## What's New & Fixed in v1.0.40
+## What's New & Fixed in v1.0.41
+
+### Windows Desktop Favorites Management & Active Tab Closing (`v1.0.41`)
+- **One-Click Favorite Removal & Context Menu (`Sidebar.tsx`, `shell.css`, `TabContextMenu.tsx`):** Every `.pin-square` Favorite tile now supports hover **`×` Remove Favorite** (`close_tab`), right-click context menu actions (`Close Tab (Keep Favorite)`, `Unpin to Open Tabs`, `Remove Favorite`), drag-to-unpin back to open tabs, and middle-click actions.
+- **Close Active Favorite Tab Without Unpinning (`bridge/mod.rs`, `TopBar.tsx`, `TabContextMenu.tsx`):** Added `unload_pinned_tab` (wired to TopBar **`Close Tab`**, `TabContextMenu`, `Ctrl+W` / `file.closeTab`, middle-click on active Favorite, and `close_split_pane`) so closing an active Favorite destroys its live Chromium webview, frees memory, restores `pin_home_url`, puts the Favorite back to sleep with a subtle live-session indicator dot when active, and cleanly switches focus to an open tab or fresh Home tab while keeping the Favorite pinned in the grid.
+
+### Android Mobile UI Overhaul Inspired by Search Browser + Bug Fixes (`v1.0.41`)
+- **Search-Browser-Style Floating Gesture Pill (`MainActivity.kt`):** Replaced the bulky 2-row bottom toolbar with a sleek edge-to-edge single-row floating glass pill (~46dp): **tap** opens the focused Omnibox, **swipe left/right** walks smoothly across tabs in the active Space with haptic feedback, **swipe up** opens the vertical Tab Sheet, and **long-press** (or the compact actions button) opens the 12-tile **Quick Actions Sheet** (`PillQuickActionsSheet`), reclaiming viewport space for websites while keeping high contrast in Dark & Light themes.
+- **Search-Browser-Style Vertical Tab Sheet (`OverlaysAndSheets.kt`):** Added a scrollable Space bar, **Pinned Favorites monogram strip** at the top of the sheet, and **swipe-left-to-close** (`SwipeToDismissBox`) on tab rows alongside tap controls.
+- **Core Android Runtime & Layout Fixes:** Fixed `LiveWebViewport` (`key(paneKey)` + `onRelease` detach) so switching live WebView tabs renders reliably; added `WebViewHostManager.destroyTab` / `destroyPane` to prevent leaked WebViews and background audio after closing/sleeping tabs; fixed stale `splitRatio` capture on Split View divider dragging using `rememberUpdatedState` + measured container height; fixed Omnibox slash-chip clipping with `LazyRow`, Space Color Studio scroll + `navigationBarsPadding`, Sheet `containerColor`/`contentColor` contrast, and Management Hub `imePadding`.
+
+### Android In-App Software Update System (`v1.0.41`)
+- **GitHub Releases Auto-Updater (`AppUpdateManager.kt`, `BrowserViewModel.kt`, `ManagementHubScreen.kt`, `OverlaysAndSheets.kt`):** Queries `BrextherFx/brexsearch/releases/latest` (quietly on launch or manually via Settings -> **Software Updates**, `/update` slash command, or the Home screen Update Available banner), streams the matching `BrexSearch-Android-*.apk` with live progress, verifies SHA-256 against `CHECKSUMS.txt`, and launches Android's `FileProvider` APK package installer with `REQUEST_INSTALL_PACKAGES` permission handling.
+
+## Previous Releases (v1.0.40)
 
 ### shadcn/ui + Aceternity UI Design Upgrade (Windows & Android)
 - **shadcn/ui Zinc Neutral Hierarchy (`tokens.css`, `shell.css`, `modals.css`, `BrexTheme.kt`, `SetupGuideModal.kt`):** Refined dark (`#09090B` / `#111114` / `#18181B` / `#27272A`) and light (`#FAFAFA` / `#FFFFFF` / `#F4F4F5` / `#E4E4E7`) monochrome palettes, crisp 1px hairlines, tactile elevated buttons with focus rings, inset inputs, segmented pill switchers, and `Ctrl L` command-trigger keycap badges.

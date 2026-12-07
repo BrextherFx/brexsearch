@@ -63,8 +63,16 @@ export function TabContextMenu() {
         </div>
       ) : (
         <>
+          {tab.isPinned && (
+            <button
+              className="context-menu-item"
+              onClick={() => act({ type: 'unload_pinned_tab', tabId: tab.id })}
+            >
+              {tab.isPinRow ? 'Close Active Tab (Keep Pin)' : 'Close Tab (Keep Favorite)'}
+            </button>
+          )}
           <button className="context-menu-item" onClick={() => act({ type: 'pin_tab', tabId: tab.id })}>
-            {tab.isPinned ? 'Unpin Tab' : 'Pin Tab'}
+            {tab.isPinned ? 'Unpin to Open Tabs' : 'Pin Tab'}
           </button>
           <button
             className="context-menu-item"
@@ -161,7 +169,7 @@ export function TabContextMenu() {
               className="context-menu-item danger"
               onClick={() => act({ type: 'close_tab', tabId: tab.id })}
             >
-              Close Tab
+              {tab.isPinned ? (tab.isPinRow ? 'Remove Pinned Tab' : 'Remove Favorite') : 'Close Tab'}
             </button>
           </div>
         </>

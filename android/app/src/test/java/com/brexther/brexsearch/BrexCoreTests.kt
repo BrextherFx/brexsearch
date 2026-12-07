@@ -1,6 +1,8 @@
 package com.brexther.brexsearch
 
 import com.brexther.brexsearch.core.AiAssistantEngine
+import com.brexther.brexsearch.core.ApkAssetChoice
+import com.brexther.brexsearch.core.AppUpdateManager
 import com.brexther.brexsearch.core.AutotypeEngine
 import com.brexther.brexsearch.core.ClickTrackerStripper
 import com.brexther.brexsearch.core.OkLabColor
@@ -140,5 +142,31 @@ class BrexCoreTests {
         )
         assertFalse(result.isError)
         assertTrue(result.content.contains("words extracted"))
+    }
+
+    @Test
+    fun appUpdateManagerVersionComparisonAssetAndChecksumSelection() {
+        assertEquals(listOf(1, 0, 41), AppUpdateManager.parseVersionParts("v1.0.41-debug"))
+        assertTrue(AppUpdateManager.isNewerVersion("v1.0.41", "1.0.40"))
+        assertTrue(AppUpdateManager.isNewerVersion("1.0.10", "1.0.9"))
+        assertFalse(AppUpdateManager.isNewerVersion("v1.0.41", "1.0.41-debug"))
+        assertFalse(AppUpdateManager.isNewerVersion("1.0.40", "1.0.41"))
+
+        val candidates = listOf(
+            ApkAssetChoice("BrexSearchSetup-1.0.41-win-x64.exe", "https://example.com/win.exe", 1000L),
+            ApkAssetChoice("BrexSearch-Android-1.0.41-debug.apk", "https://example.com/debug.apk", 2000L),
+            ApkAssetChoice("BrexSearch-Android-1.0.41.apk", "https://example.com/release.apk", 3000L),
+        )
+        val releaseChoice = AppUpdateManager.selectAndroidApkAsset(candidates, preferDebug = false)
+        assertEquals("BrexSearch-Android-1.0.41.apk", releaseChoice?.name)
+        val debugChoice = AppUpdateManager.selectAndroidApkAsset(candidates, preferDebug = true)
+        assertEquals("BrexSearch-Android-1.0.41-debug.apk", debugChoice?.name)
+
+        val sha = "a".repeat(64)
+        val parsedSha = AppUpdateManager.parseChecksumForFile(
+            "deadbeef  other.zip\n$sha  BrexSearch-Android-1.0.41.apk\n",
+            "BrexSearch-Android-1.0.41.apk",
+        )
+        assertEquals(sha, parsedSha)
     }
 }

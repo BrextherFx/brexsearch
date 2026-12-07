@@ -1218,6 +1218,174 @@ impl AppState {
         self.emit(HostCommand::SyncChromeUi);
     }
 
+    /// Unloads an active pinned/Favorite tab's Chromium webview back to sleep and
+    /// restores its home URL, keeping the Favorite tile pinned in the space grid.
+    pub fn unload_pinned_tab(&self, tab_id: Uuid) {
+        let is_pinned = {
+            let g = self.inner.read().unwrap();
+            match g.snapshot.tabs.iter().find(|t| t.id == tab_id) {
+                Some(t) => t.is_pinned,
+                None => return,
+            }
+        };
+        if !is_pinned {
+            self.close_tab(tab_id);
+            return;
+        }
+
+        let next_load: Option<(Uuid, Uuid, Uuid, String, bool)> = {
+            let mut g = self.inner.write().unwrap();
+            if g.media_tab_id == Some(tab_id) {
+                g.media_tab_id = None;
+                g.media_paused = false;
+            }
+
+            let mut splits_to_drop = Vec::new();
+            let mut dissolved_tabs = Vec::new();
+            let mut surviving_split_sibling: Option<Uuid> = None;
+            for sp in &mut g.snapshot.splits {
+                if let Some(idx) = sp.tab_ids.iter().position(|id| *id == tab_id) {
+                    sp.tab_ids.remove(idx);
+                    if idx < sp.sizes.len() {
+                        sp.sizes.remove(idx);
+                    }
+                    let fallback_sib = sp
+                        .tab_ids
+                        .get(idx)
+                        .or_else(|| sp.tab_ids.last())
+                        .copied();
+                    surviving_split_sibling = fallback_sib;
+                    if sp.focused_tab_id == Some(tab_id) {
+                        sp.focused_tab_id = fallback_sib;
+                    }
+                    if sp.tab_ids.len() < 2 {
+                        dissolved_tabs.extend(sp.tab_ids.iter().copied());
+                        splits_to_drop.push(sp.id);
+                    } else if sp.sizes.len() == sp.tab_ids.len() {
+                        let sum: f64 = sp.sizes.iter().map(|v| v.max(0.0)).sum();
+                        if sum > 0.0 {
+                            sp.sizes = sp.sizes.iter().map(|v| v.max(0.0) / sum).collect();
+                        } else {
+                            let n = sp.tab_ids.len() as f64;
+                            sp.sizes = vec![1.0 / n; sp.tab_ids.len()];
+                        }
+                    } else {
+                        let n = sp.tab_ids.len() as f64;
+                        sp.sizes = vec![1.0 / n; sp.tab_ids.len()];
+                    }
+                }
+            }
+            if !splits_to_drop.is_empty() {
+                for t in &mut g.snapshot.tabs {
+                    if t.split_id.map(|s| splits_to_drop.contains(&s)).unwrap_or(false) {
+                        t.split_id = None;
+                    }
+                }
+                for tid in &dissolved_tabs {
+                    g.pane_rects.remove(tid);
+                }
+                g.snapshot.splits.retain(|s| !splits_to_drop.contains(&s.id));
+            }
+
+            let space_id = g
+                .snapshot
+                .tabs
+                .iter()
+                .find(|t| t.id == tab_id)
+                .map(|t| t.space_id)
+                .unwrap_or(g.active_space_id);
+
+            if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == tab_id) {
+                t.split_id = None;
+                t.is_sleeping = true;
+                t.is_loading = false;
+                t.load_error = None;
+                t.can_go_back = false;
+                t.can_go_forward = false;
+                if let Some(home) = t.pin_home_url.clone() {
+                    if !home.is_empty() {
+                        t.url = home;
+                    }
+                }
+            }
+
+            g.recent_tab_history.retain(|id| *id != tab_id);
+            g.pane_rects.remove(&tab_id);
+            g.last_page_snapshots.remove(&tab_id);
+
+            let mut out_next = None;
+            if g.active_tab_id == Some(tab_id) {
+                let mut next_id = surviving_split_sibling.filter(|sid| {
+                    g.snapshot
+                        .tabs
+                        .iter()
+                        .any(|t| t.id == *sid && t.space_id == space_id)
+                });
+                if next_id.is_none() {
+                    next_id = g.recent_tab_history.iter().copied().find(|id| {
+                        g.snapshot
+                            .tabs
+                            .iter()
+                            .any(|t| t.id == *id && t.space_id == space_id && (!t.is_pinned || !t.is_sleeping))
+                    });
+                }
+                if next_id.is_none() {
+                    next_id = g
+                        .snapshot
+                        .tabs
+                        .iter()
+                        .find(|t| t.space_id == space_id && !t.is_pinned)
+                        .map(|t| t.id);
+                }
+                if next_id.is_none() {
+                    let fresh = TabItem::new(space_id, "");
+                    let fid = fresh.id;
+                    g.snapshot.tabs.push(fresh);
+                    next_id = Some(fid);
+                }
+                g.active_tab_id = next_id;
+                g.active_space_id = space_id;
+                if let Some(nid) = next_id {
+                    Self::touch_recent(&mut g.recent_tab_history, nid);
+                    let active_pid = g.active_profile_id;
+                    if let Some(nt) = g.snapshot.tabs.iter_mut().find(|t| t.id == nid) {
+                        nt.is_sleeping = false;
+                        out_next = Some((
+                            nt.id,
+                            nt.space_id,
+                            active_pid,
+                            nt.url.clone(),
+                            nt.is_private,
+                        ));
+                    }
+                }
+            }
+            out_next
+        };
+
+        self.tab_zoom_levels.write().unwrap().remove(&tab_id);
+        self.sleeping_since
+            .write()
+            .unwrap()
+            .insert(tab_id, Utc::now());
+        self.emit(HostCommand::CloseTabWebView { tab_id });
+        if let Some((tid, sid, pid, u, priv_flag)) = next_load {
+            if Self::is_live_web_url(&u) {
+                self.emit(HostCommand::EnsureTabLoaded {
+                    tab_id: tid,
+                    space_id: sid,
+                    profile_id: pid,
+                    url: u,
+                    is_private: priv_flag,
+                    reload_from_origin: false,
+                });
+            }
+        }
+        self.persist_snapshot();
+        self.emit_layout_sync();
+        self.emit(HostCommand::SyncChromeUi);
+    }
+
     pub fn reopen_closed_tab(&self) {
         let restored = {
             let mut g = self.inner.write().unwrap();
@@ -2014,6 +2182,11 @@ impl AppState {
                     self.close_tab(id);
                 }
             }
+            "unload_pinned_tab" => {
+                if let Some(id) = msg.get("tabId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
+                    self.unload_pinned_tab(id);
+                }
+            }
             "pin_tab" => {
                 if let Some(id) = msg.get("tabId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
                     let is_row = msg.get("asRow").and_then(|v| v.as_bool());
@@ -2075,8 +2248,10 @@ impl AppState {
                     let mut t = TabItem::new(sid, u);
                     t.title = title.clone();
                     t.custom_name = Some(title);
+                    t.pin_home_url = Some(t.url.clone());
                     t.is_pinned = true;
                     t.is_pin_row = false;
+                    t.is_sleeping = true;
                     g.snapshot.tabs.push(t);
                     drop(g);
                     self.persist_snapshot();
@@ -2099,8 +2274,10 @@ impl AppState {
                         let mut t = TabItem::new(sid, url);
                         t.title = name.to_string();
                         t.custom_name = Some(name.to_string());
+                        t.pin_home_url = Some(t.url.clone());
                         t.is_pinned = true;
                         t.is_pin_row = false;
+                        t.is_sleeping = true;
                         g.snapshot.tabs.push(t);
                     }
                 }
@@ -3042,7 +3219,15 @@ impl AppState {
             }
             "close_split_pane" => {
                 if let Some(tid) = msg.get("tabId").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
-                    self.close_tab(tid);
+                    let is_pinned = {
+                        let g = self.inner.read().unwrap();
+                        g.snapshot.tabs.iter().find(|t| t.id == tid).map(|t| t.is_pinned).unwrap_or(false)
+                    };
+                    if is_pinned {
+                        self.unload_pinned_tab(tid);
+                    } else {
+                        self.close_tab(tid);
+                    }
                 }
             }
             "create_pin_folder" | "add_live_folder" => {
@@ -4155,7 +4340,15 @@ impl AppState {
             "file.openFile" => self.emit(HostCommand::ShowOpenFileDialog),
             "file.closeTab" => {
                 if let Some(tid) = active_tab {
-                    self.close_tab(tid);
+                    let is_pinned = {
+                        let g = self.inner.read().unwrap();
+                        g.snapshot.tabs.iter().find(|t| t.id == tid).map(|t| t.is_pinned).unwrap_or(false)
+                    };
+                    if is_pinned {
+                        self.unload_pinned_tab(tid);
+                    } else {
+                        self.close_tab(tid);
+                    }
                 }
             }
             "file.reopen" => self.reopen_closed_tab(),
@@ -6066,6 +6259,104 @@ mod tests {
         assert!((sum - 1.0).abs() < 1e-6);
         assert!((sp.sizes[0] - (0.5 / 0.75)).abs() < 1e-4);
         assert!((sp.sizes[1] - (0.25 / 0.75)).abs() < 1e-4);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn favorite_tile_add_unload_and_remove() {
+        let (app, dir) = temp_app();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.attach_host(tx, Arc::new(|| {}));
+
+        app.handle_webview_message(
+            &json!({
+                "type": "add_favorite_tile",
+                "url": "https://github.com",
+                "title": "GitHub"
+            })
+            .to_string(),
+            None,
+        );
+
+        let fav_id = {
+            let g = app.inner.read().unwrap();
+            let fav = g
+                .snapshot
+                .tabs
+                .iter()
+                .find(|t| t.is_pinned && !t.is_pin_row && t.url.starts_with("https://github.com"))
+                .expect("favorite tile created");
+            assert!(fav.is_sleeping, "newly added favorite starts unloaded");
+            assert!(
+                fav.pin_home_url.as_deref().unwrap_or("").starts_with("https://github.com"),
+                "pin_home_url recorded"
+            );
+            fav.id
+        };
+
+        // Activate favorite and navigate deeper
+        app.select_tab(fav_id);
+        {
+            let mut g = app.inner.write().unwrap();
+            if let Some(t) = g.snapshot.tabs.iter_mut().find(|t| t.id == fav_id) {
+                t.url = "https://github.com/BrextherFx/brexsearch".to_string();
+            }
+        }
+        while rx.try_recv().is_ok() {}
+
+        // Trigger file.closeTab (Ctrl+W) while browsing the active Favorite tab
+        app.handle_webview_message(
+            &json!({
+                "type": "trigger_command",
+                "commandId": "file.closeTab"
+            })
+            .to_string(),
+            None,
+        );
+
+        let mut saw_close_webview = false;
+        while let Ok(cmd) = rx.try_recv() {
+            if matches!(cmd, HostCommand::CloseTabWebView { tab_id } if tab_id == fav_id) {
+                saw_close_webview = true;
+            }
+        }
+        assert!(saw_close_webview, "unloading favorite must close its webview");
+
+        {
+            let g = app.inner.read().unwrap();
+            let fav = g
+                .snapshot
+                .tabs
+                .iter()
+                .find(|t| t.id == fav_id)
+                .expect("favorite must remain pinned after closing active tab");
+            assert!(fav.is_sleeping, "favorite should sleep when unloaded");
+            assert!(
+                fav.url.starts_with("https://github.com") && !fav.url.contains("BrextherFx"),
+                "favorite URL should reset to pin_home_url, got {}",
+                fav.url
+            );
+            assert_ne!(g.active_tab_id, Some(fav_id), "focus should switch off unloaded favorite");
+        }
+
+        // Explicitly removing favorite deletes it permanently
+        app.handle_webview_message(
+            &json!({
+                "type": "close_tab",
+                "tabId": fav_id.to_string()
+            })
+            .to_string(),
+            None,
+        );
+
+        {
+            let g = app.inner.read().unwrap();
+            assert!(
+                !g.snapshot.tabs.iter().any(|t| t.id == fav_id),
+                "close_tab must permanently remove favorite tile"
+            );
+        }
 
         let _ = std::fs::remove_dir_all(dir);
     }

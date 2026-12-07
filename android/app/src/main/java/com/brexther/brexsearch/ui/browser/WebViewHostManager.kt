@@ -294,6 +294,26 @@ class WebViewHostManager(
         }
     }
 
+    fun destroyPane(paneKey: String) {
+        val wv = pool.remove(paneKey)
+        currentDocHosts.remove(paneKey)
+        lastLoadedUrls.remove(paneKey)
+        if (wv != null) {
+            mainHandler.post {
+                (wv.parent as? android.view.ViewGroup)?.removeView(wv)
+                wv.stopLoading()
+                wv.loadUrl("about:blank")
+                wv.clearHistory()
+                wv.destroy()
+            }
+        }
+    }
+
+    fun destroyTab(tabId: String) {
+        destroyPane("${tabId}_main")
+        destroyPane("${tabId}_split")
+    }
+
     fun detachActivityContexts() {
         pool.values.forEach { wv ->
             (wv.context as? MutableContextWrapper)?.baseContext = appCtx

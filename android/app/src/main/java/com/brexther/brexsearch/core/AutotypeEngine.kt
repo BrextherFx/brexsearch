@@ -46,6 +46,7 @@ object AutotypeEngine {
         SlashCommandSpec("/spaces", "Open OKLab Space Color Studio", "Switch space, dial 0-11 tint & custom colors"),
         SlashCommandSpec("/tabs", "Open Tab & Split Switcher", "View open tabs, sleep idle tabs & split panes"),
         SlashCommandSpec("/split", "Toggle Split View", "Open side-by-side / stacked pane browsing"),
+        SlashCommandSpec("/update", "Check for App Updates", "Check GitHub Releases & install latest Android APK"),
         SlashCommandSpec("/bookmarks", "Manage Bookmarks & Read Later", "Browse folders, Favorites & Read Later"),
         SlashCommandSpec("/history", "View Browsing History", "Search timeline or clear recent visits"),
         SlashCommandSpec("/downloads", "Open Downloads Manager", "View downloaded files & progress"),
@@ -220,7 +221,7 @@ object AutotypeEngine {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 1800
                 readTimeout = 2000
-                setRequestProperty("User-Agent", "BrexSearch/1.0.40 Android")
+                setRequestProperty("User-Agent", "BrexSearch/1.0.41 Android")
             }
             conn.inputStream.bufferedReader().use { reader ->
                 val raw = reader.readText()

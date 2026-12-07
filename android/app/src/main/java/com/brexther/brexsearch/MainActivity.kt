@@ -3,15 +3,19 @@ package com.brexther.brexsearch
 import android.content.Intent
 import android.os.Bundle
 import android.view.ViewGroup
-import android.webkit.WebView
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -26,31 +30,17 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Badge
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.ViewColumn
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -68,16 +58,25 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -98,9 +97,11 @@ import com.brexther.brexsearch.ui.components.MintedIdCelebrationOverlay
 import com.brexther.brexsearch.ui.components.SetupGuideOverlay
 import com.brexther.brexsearch.ui.components.SpaceColorStudioSheet
 import com.brexther.brexsearch.ui.screens.AiAssistantSheet
+import com.brexther.brexsearch.ui.screens.AppUpdateSheet
 import com.brexther.brexsearch.ui.screens.HomeScreen
 import com.brexther.brexsearch.ui.screens.ManagementHubScreen
 import com.brexther.brexsearch.ui.screens.OmniboxOverlay
+import com.brexther.brexsearch.ui.screens.PillQuickActionsSheet
 import com.brexther.brexsearch.ui.screens.ReaderModeDialog
 import com.brexther.brexsearch.ui.screens.ShieldInspectorSheet
 import com.brexther.brexsearch.ui.screens.TabsSwitcherSheet
@@ -227,6 +228,25 @@ private fun BrexRootContainer(
     val settings = state.workspace.settings
     val mainPaneKey = "${activeTab.id}_main"
     val splitPaneKey = "${activeTab.id}_split"
+    val context = LocalContext.current
+
+    val toggleSplitClean = {
+        if (activeTab.isSplitActive) {
+            webHost.destroyPane(splitPaneKey)
+        }
+        vm.toggleSplitView()
+    }
+
+    val shareActiveUrl = {
+        if (!activeTab.isHome && activeTab.url.isNotBlank()) {
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, activeTab.title)
+                putExtra(Intent.EXTRA_TEXT, activeTab.url)
+            }
+            context.startActivity(Intent.createChooser(sendIntent, "Share Link"))
+        }
+    }
 
     BackHandler(enabled = true) {
         when {
@@ -235,6 +255,8 @@ private fun BrexRootContainer(
                 webHost.findInPage(mainPaneKey, "")
             }
             state.readerDocument != null -> vm.closeReaderMode()
+            state.showUpdateSheet -> vm.setShowUpdateSheet(false)
+            state.showQuickActionsSheet -> vm.setShowQuickActionsSheet(false)
             state.showManagementHub -> vm.closeManagement()
             state.showAiSheet -> vm.closeAiSheet()
             state.showShieldInspector -> vm.setShowShieldInspector(false)
@@ -263,37 +285,17 @@ private fun BrexRootContainer(
                     BrowserNavBar(
                         tab = activeTab,
                         isDarkUi = isDarkUi,
+                        navLayout = settings.navLayout,
                         spaceTabCount = state.spaceTabs.size,
                         shieldLevel = settings.shieldLevel,
-                        isBookmarked = state.workspace.bookmarks.any { it.url == activeTab.url },
                         onOpenOmnibox = { vm.openOmnibox(if (activeTab.isHome) "" else activeTab.url, false) },
                         onBack = { if (!webHost.goBack(mainPaneKey)) vm.goHome() },
-                        onForward = { webHost.goForward(mainPaneKey) },
                         onReload = { webHost.reload(mainPaneKey) },
-                        onHome = { vm.goHome() },
                         onShieldClick = { vm.setShowShieldInspector(true) },
-                        onAiClick = { vm.openAiSheet() },
                         onTabsClick = { vm.setShowTabsSheet(true) },
-                        onManageClick = { vm.openManagement(ManagementSection.SHIELD) },
-                        onBookmarkToggle = { vm.toggleBookmarkForCurrentTab() },
-                        onReadLater = { vm.saveToReadLater(activeTab.title, activeTab.url) },
-                        onReaderMode = {
-                            webHost.extractPageContent(mainPaneKey) { title, url, body ->
-                                vm.openReaderMode(title, url, body)
-                            }
-                        },
-                        onSplitToggle = { vm.toggleSplitView() },
-                        onFindInPage = { vm.toggleFindInPage(true) },
-                        onDesktopToggle = {
-                            vm.toggleDesktopModeForActiveTab()
-                            webHost.reload(mainPaneKey)
-                        },
-                        onDuskToggle = {
-                            vm.updateSettings { it.copy(darkenLightPages = !it.darkenLightPages) }
-                            webHost.reload(mainPaneKey)
-                        },
-                        onColorStudio = { vm.setShowSpaceColorStudio(true) },
-                        onMemberId = { vm.setShowIdCardModal(true) },
+                        onNewTabQuick = { vm.newTab("brex://home") },
+                        onWalkTab = { delta -> vm.switchAdjacentTab(delta) },
+                        onOpenQuickActions = { vm.setShowQuickActionsSheet(true) },
                     )
                 }
 
@@ -340,7 +342,15 @@ private fun BrexRootContainer(
 
                 // Main Content Area (+ Optional Mobile Split View)
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    Column(modifier = Modifier.fillMaxSize()) {
+                    var splitContainerHeightPx by remember { mutableIntStateOf(1200) }
+                    val currentRatio by rememberUpdatedState(activeTab.splitRatio)
+                    val containerHeight by rememberUpdatedState(splitContainerHeightPx)
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onSizeChanged { splitContainerHeightPx = maxOf(400, it.height) },
+                    ) {
                         val primaryWeight = if (activeTab.isSplitActive) activeTab.splitRatio else 1f
                         Box(modifier = Modifier.weight(primaryWeight).fillMaxWidth()) {
                             if (activeTab.isHome) {
@@ -353,15 +363,19 @@ private fun BrexRootContainer(
                                     totalBlockedLifetime = settings.totalBlockedLifetime,
                                     estimatedBytesSaved = settings.estimatedBytesSaved,
                                     bookmarks = state.workspace.bookmarks,
+                                    updateState = state.updateState,
+                                    dismissedUpdateVersion = settings.dismissedUpdateVersion,
                                     onOpenOmnibox = { vm.openOmnibox("", false) },
                                     onNavigate = { url -> vm.navigateActiveTab(url, false) },
                                     onOpenSpacesStudio = { vm.setShowSpaceColorStudio(true) },
                                     onOpenShieldInspector = { vm.setShowShieldInspector(true) },
                                     onOpenIdCard = { vm.setShowIdCardModal(true) },
                                     onOpenAi = { vm.openAiSheet() },
-                                    onToggleSplit = { vm.toggleSplitView() },
+                                    onToggleSplit = toggleSplitClean,
                                     onOpenManage = { sec -> vm.openManagement(sec) },
                                     onOpenSetupGuide = { vm.openSetupWizard(0) },
+                                    onOpenUpdateSheet = { vm.setShowUpdateSheet(true) },
+                                    onDismissUpdate = { vm.dismissUpdateBanner() },
                                 )
                             } else {
                                 LiveWebViewport(
@@ -385,8 +399,8 @@ private fun BrexRootContainer(
                                     .pointerInput(activeTab.id) {
                                         detectVerticalDragGestures { change, dragAmount ->
                                             change.consume()
-                                            val delta = dragAmount / 1200f
-                                            vm.updateSplitRatio(activeTab.splitRatio + delta)
+                                            val delta = dragAmount / containerHeight.toFloat()
+                                            vm.updateSplitRatio(currentRatio + delta)
                                         }
                                     },
                             ) {
@@ -409,7 +423,7 @@ private fun BrexRootContainer(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    IconButton(onClick = { vm.toggleSplitView() }, modifier = Modifier.size(26.dp)) {
+                                    IconButton(onClick = toggleSplitClean, modifier = Modifier.size(26.dp)) {
                                         Icon(Icons.Rounded.Close, null, modifier = Modifier.size(16.dp))
                                     }
                                 }
@@ -450,11 +464,16 @@ private fun BrexRootContainer(
                     spaces = state.workspace.spaces,
                     activeSpace = activeSpace,
                     tabs = state.spaceTabs,
+                    bookmarks = state.workspace.bookmarks,
                     activeTabId = activeTab.id,
                     canReopenClosed = state.closedTabs.isNotEmpty(),
                     onDismiss = { vm.setShowTabsSheet(false) },
                     onSelectSpace = { vm.switchSpace(it) },
                     onSelectTab = { vm.selectTab(it) },
+                    onNavigateFavorite = { url ->
+                        vm.navigateActiveTab(url, false)
+                        vm.setShowTabsSheet(false)
+                    },
                     onNewTab = { priv ->
                         if (priv && !activeSpace.isPrivate) {
                             vm.createSpace("Incognito", "🕶️", "#C1575C", isPrivate = true)
@@ -463,12 +482,72 @@ private fun BrexRootContainer(
                         }
                         vm.setShowTabsSheet(false)
                     },
-                    onCloseTab = { vm.closeTab(it) },
+                    onCloseTab = { tabId ->
+                        webHost.destroyTab(tabId)
+                        vm.closeTab(tabId)
+                    },
                     onPinTab = { vm.togglePinTab(it) },
                     onMuteTab = { vm.toggleMuteTab(it) },
-                    onSleepIdleTabs = { vm.sleepInactiveTabs() },
+                    onSleepIdleTabs = {
+                        val activeId = activeTab.id
+                        state.workspace.tabs
+                            .filter { it.id != activeId && !it.isPinned && !it.isHome && !it.isSleeping }
+                            .forEach { webHost.destroyTab(it.id) }
+                        vm.sleepInactiveTabs()
+                    },
                     onReopenClosed = { vm.reopenLastClosedTab() },
                     onOpenColorStudio = { vm.setShowTabsSheet(false); vm.setShowSpaceColorStudio(true) },
+                )
+            }
+
+            if (state.showQuickActionsSheet) {
+                PillQuickActionsSheet(
+                    tab = activeTab,
+                    isBookmarked = state.workspace.bookmarks.any { it.url == activeTab.url },
+                    onDismiss = { vm.setShowQuickActionsSheet(false) },
+                    onBack = { if (!webHost.goBack(mainPaneKey)) vm.goHome() },
+                    onForward = { webHost.goForward(mainPaneKey) },
+                    onReload = { webHost.reload(mainPaneKey) },
+                    onHome = { vm.goHome() },
+                    onShareUrl = shareActiveUrl,
+                    onPinTab = { vm.togglePinTab(activeTab.id) },
+                    onBookmarkToggle = { vm.toggleBookmarkForCurrentTab() },
+                    onReadLater = { vm.saveToReadLater(activeTab.title, activeTab.url) },
+                    onReaderMode = {
+                        webHost.extractPageContent(mainPaneKey) { title, url, body ->
+                            vm.openReaderMode(title, url, body)
+                        }
+                    },
+                    onSplitToggle = toggleSplitClean,
+                    onFindInPage = { vm.toggleFindInPage(true) },
+                    onDesktopToggle = {
+                        vm.toggleDesktopModeForActiveTab()
+                        webHost.reload(mainPaneKey)
+                    },
+                    onDuskToggle = {
+                        vm.updateSettings { it.copy(darkenLightPages = !it.darkenLightPages) }
+                        webHost.reload(mainPaneKey)
+                    },
+                    onAiClick = { vm.openAiSheet() },
+                    onShieldClick = { vm.setShowShieldInspector(true) },
+                    onColorStudio = { vm.setShowSpaceColorStudio(true) },
+                    onMemberId = { vm.setShowIdCardModal(true) },
+                    onManageClick = { vm.openManagement(ManagementSection.SHIELD) },
+                    onUpdateCheck = {
+                        vm.setShowUpdateSheet(true)
+                        vm.checkForUpdates(userInitiated = true)
+                    },
+                )
+            }
+
+            if (state.showUpdateSheet) {
+                AppUpdateSheet(
+                    currentVersion = BuildConfig.VERSION_NAME.substringBefore("-"),
+                    updateState = state.updateState,
+                    onDismiss = { vm.setShowUpdateSheet(false) },
+                    onCheckUpdates = { vm.checkForUpdates(userInitiated = true) },
+                    onStartDownload = { vm.startUpdateDownload() },
+                    onInstallApk = { vm.installReadyUpdate(context) },
                 )
             }
 
@@ -612,248 +691,276 @@ private fun LiveWebViewport(
     isSecondary: Boolean,
 ) {
     val context = LocalContext.current
-    AndroidView(
-        factory = {
-            webHost.obtainWebView(context, paneKey, tabId, targetUrl, isSecondary).also { wv ->
+    key(paneKey) {
+        AndroidView(
+            factory = {
+                webHost.obtainWebView(context, paneKey, tabId, targetUrl, isSecondary).also { wv ->
+                    (wv.parent as? ViewGroup)?.removeView(wv)
+                    wv.layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                }
+            },
+            update = { _ ->
+                webHost.obtainWebView(context, paneKey, tabId, targetUrl, isSecondary)
+            },
+            onRelease = { wv ->
                 (wv.parent as? ViewGroup)?.removeView(wv)
-                wv.layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                )
-            }
-        },
-        update = { _ ->
-            webHost.obtainWebView(context, paneKey, tabId, targetUrl, isSecondary)
-        },
-        modifier = Modifier.fillMaxSize(),
-    )
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BrowserNavBar(
     tab: BrowserTab,
     isDarkUi: Boolean,
+    navLayout: NavigationLayout,
     spaceTabCount: Int,
     shieldLevel: ShieldLevel,
-    isBookmarked: Boolean,
     onOpenOmnibox: () -> Unit,
     onBack: () -> Unit,
-    onForward: () -> Unit,
     onReload: () -> Unit,
-    onHome: () -> Unit,
     onShieldClick: () -> Unit,
-    onAiClick: () -> Unit,
     onTabsClick: () -> Unit,
-    onManageClick: () -> Unit,
-    onBookmarkToggle: () -> Unit,
-    onReadLater: () -> Unit,
-    onReaderMode: () -> Unit,
-    onSplitToggle: () -> Unit,
-    onFindInPage: () -> Unit,
-    onDesktopToggle: () -> Unit,
-    onDuskToggle: () -> Unit,
-    onColorStudio: () -> Unit,
-    onMemberId: () -> Unit,
+    onNewTabQuick: () -> Unit,
+    onWalkTab: (delta: Int) -> Boolean,
+    onOpenQuickActions: () -> Unit,
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    var dragOffsetX by remember(tab.id) { mutableFloatStateOf(0f) }
 
-    val barContainer = if (isDarkUi) Color(0xF20C0C10) else Color(0xFAFFFFFF)
-    val barInk = if (isDarkUi) Color(0xFFFAFAFA) else Color(0xFF09090B)
-    val barBorder = if (isDarkUi) Color(0xFF27272A) else Color(0xFFE4E4E7)
-    val pillContainer = if (isDarkUi) Color(0xFF18181B) else Color(0xFFF4F4F5)
+    val capsuleBg = if (isDarkUi) Color(0xF0111115) else Color(0xFAFFFFFF)
+    val capsuleInk = if (isDarkUi) Color(0xFFFAFAFA) else Color(0xFF09090B)
+    val capsuleMuted = if (isDarkUi) Color(0xFFA1A1AA) else Color(0xFF52525B)
+    val capsuleBorder = if (isDarkUi) Color(0xFF27272A) else Color(0xFFE4E4E7)
     val shieldGreen = if (isDarkUi) Color(0xFF4ADE80) else Color(0xFF16A34A)
-    val shieldText = if (isDarkUi) Color(0xFFBBF7D0) else Color(0xFF166534)
-    val shieldBg = if (shieldLevel == ShieldLevel.OFF) pillContainer else if (isDarkUi) Color(0x2622C55E) else Color(0x1C16A34A)
-    val disabledInk = barInk.copy(alpha = 0.34f)
+    val shieldBg = if (shieldLevel == ShieldLevel.OFF) Color.Transparent else if (isDarkUi) Color(0x2622C55E) else Color(0x1C16A34A)
+    val displayLabel = when {
+        tab.isHome -> "Search or enter URL…"
+        else -> UrlClassifier.extractHost(tab.url).ifBlank { tab.url }
+    }
 
-    CompositionLocalProvider(LocalContentColor provides barInk) {
-        Surface(
-            color = barContainer,
-            contentColor = barInk,
-            border = BorderStroke(1.dp, barBorder),
-            shape = RoundedCornerShape(18.dp),
-            shadowElevation = 12.dp,
+    CompositionLocalProvider(LocalContentColor provides capsuleInk) {
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                .padding(
+                    horizontal = 12.dp,
+                    vertical = if (navLayout == NavigationLayout.BOTTOM_ARC) 8.dp else 6.dp,
+                ),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                // Aceternity subtle top specular light beam on Floating Dock
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkUi) 0.55f else 0.35f),
-                                    Color.Transparent,
+            AnimatedVisibility(visible = !tab.isHome && tab.canGoBack) {
+                Surface(
+                    color = capsuleBg,
+                    contentColor = capsuleInk,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, capsuleBorder),
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.size(44.dp).clickable(onClick = onBack),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = capsuleInk, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            // Search-Browser-inspired Gesture Floating Address Pill:
+            // Tap -> Omnibox | Swipe L/R -> Walk tabs | Swipe Up -> Vertical Tab Sheet | Long-Press -> Quick Actions
+            Surface(
+                color = capsuleBg,
+                contentColor = capsuleInk,
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, capsuleBorder),
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(46.dp)
+                    .graphicsLayer { translationX = dragOffsetX * 0.28f }
+                    .combinedClickable(
+                        onClick = onOpenOmnibox,
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onOpenQuickActions()
+                        },
+                    )
+                    .pointerInput(tab.id, spaceTabCount) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            var totalDx = 0f
+                            var totalDy = 0f
+                            var lockedAxis = 0
+                            var triggeredVert = false
+                            val slop = viewConfiguration.touchSlop
+                            val tabWalkThreshold = with(density) { 46.dp.toPx() }
+                            val tabsSheetThreshold = with(density) { 40.dp.toPx() }
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                if (change == null || !change.pressed) {
+                                    if (lockedAxis == 1 && kotlin.math.abs(totalDx) >= tabWalkThreshold) {
+                                        val walked = onWalkTab(if (totalDx < 0f) +1 else -1)
+                                        if (walked) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    }
+                                    dragOffsetX = 0f
+                                    break
+                                }
+                                val delta = change.positionChange()
+                                totalDx += delta.x
+                                totalDy += delta.y
+                                if (lockedAxis == 0 && (kotlin.math.abs(totalDx) > slop || kotlin.math.abs(totalDy) > slop)) {
+                                    lockedAxis = if (kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy)) 1 else 2
+                                }
+                                if (lockedAxis == 1 && spaceTabCount > 1) {
+                                    change.consume()
+                                    dragOffsetX = totalDx.coerceIn(-120f, 120f)
+                                } else if (lockedAxis == 2 && totalDy < -tabsSheetThreshold && !triggeredVert) {
+                                    change.consume()
+                                    triggeredVert = true
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onTabsClick()
+                                }
+                            }
+                        }
+                    },
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Subtle Aceternity accent top beam
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .align(Alignment.TopCenter)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        Color.Transparent,
+                                        MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkUi) 0.5f else 0.3f),
+                                        Color.Transparent,
+                                    ),
                                 ),
                             ),
-                        ),
-                )
-            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                // Row 1: Omnibox Pill + Shield Counter + Reload
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Surface(
-                        color = pillContainer,
-                        contentColor = barInk,
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.weight(1f).clickable(onClick = onOpenOmnibox),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                if (tab.isPrivate) Icons.Rounded.Lock else Icons.Rounded.Search,
-                                null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = if (tab.isHome) "Search or enter URL…" else UrlClassifier.extractHost(tab.url).ifBlank { tab.url },
-                                color = if (tab.isHome) barInk.copy(alpha = 0.72f) else barInk,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
+                    )
 
-                    // Live Shield Pill
-                    Surface(
-                        color = shieldBg,
-                        contentColor = if (shieldLevel == ShieldLevel.OFF) barInk.copy(alpha = 0.7f) else shieldText,
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(0.8.dp, if (shieldLevel == ShieldLevel.OFF) Color.Transparent else shieldGreen.copy(alpha = 0.45f)),
-                        modifier = Modifier.clickable(onClick = onShieldClick),
+                    Row(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        Icon(
+                            imageVector = if (tab.isPrivate) Icons.Rounded.Lock else Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = if (dragOffsetX != 0f) MaterialTheme.colorScheme.primary else capsuleMuted,
+                            modifier = Modifier.size(16.dp),
+                        )
+
+                        Text(
+                            text = displayLabel,
+                            color = if (tab.isHome) capsuleMuted else capsuleInk,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+
+                        if (tab.isLoading) {
+                            IconButton(onClick = onReload, modifier = Modifier.size(26.dp)) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "Reload", tint = capsuleMuted, modifier = Modifier.size(15.dp))
+                            }
+                        }
+
+                        Surface(
+                            color = shieldBg,
+                            contentColor = if (shieldLevel == ShieldLevel.OFF) capsuleMuted else shieldGreen,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable(onClick = onShieldClick),
                         ) {
-                            Icon(
-                                Icons.Rounded.Shield,
-                                null,
-                                tint = if (shieldLevel == ShieldLevel.OFF) barInk.copy(alpha = 0.65f) else shieldGreen,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            if (tab.blockedCount > 0) {
-                                Text(
-                                    text = "${tab.blockedCount}",
-                                    color = shieldText,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Shield,
+                                    contentDescription = "Shield",
+                                    tint = if (shieldLevel == ShieldLevel.OFF) capsuleMuted else shieldGreen,
+                                    modifier = Modifier.size(14.dp),
                                 )
+                                if (tab.blockedCount > 0) {
+                                    Text(
+                                        text = "${tab.blockedCount}",
+                                        color = shieldGreen,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
                             }
                         }
                     }
 
-                    IconButton(onClick = onReload, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Reload", tint = barInk, modifier = Modifier.size(18.dp))
-                    }
-                }
-
-                // Row 2: Compact Navigation & Tool Actions
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val backEnabled = tab.canGoBack || !tab.isHome
-                    IconButton(onClick = onBack, enabled = backEnabled, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = if (backEnabled) barInk else disabledInk, modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(onClick = onForward, enabled = tab.canGoForward, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = if (tab.canGoForward) barInk else disabledInk, modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(onClick = onHome, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.Home, null, tint = barInk, modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(onClick = onAiClick, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(onClick = onManageClick, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.Tune, contentDescription = "Software Manager", tint = barInk, modifier = Modifier.size(18.dp))
-                    }
-
-                    // Tabs Counter Pill
-                    Surface(
-                        color = Color.Transparent,
-                        contentColor = barInk,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.5.dp, barInk),
-                        modifier = Modifier.size(24.dp).clickable(onClick = onTabsClick),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("$spaceTabCount", color = barInk, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
-                        }
-                    }
-
-                    Box {
-                        IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "More tools", tint = barInk, modifier = Modifier.size(18.dp))
-                        }
-                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                            DropdownMenuItem(
-                                text = { Text(if (isBookmarked) "Remove Bookmark" else "Bookmark Page") },
-                                leadingIcon = { Icon(if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, null) },
-                                onClick = { menuExpanded = false; onBookmarkToggle() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Save to Read Later") },
-                                leadingIcon = { Icon(Icons.Rounded.BookmarkBorder, null) },
-                                onClick = { menuExpanded = false; onReadLater() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Reader Mode") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, null) },
-                                onClick = { menuExpanded = false; onReaderMode() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (tab.isSplitActive) "Close Split View" else "Split View") },
-                                leadingIcon = { Icon(Icons.Rounded.ViewColumn, null) },
-                                onClick = { menuExpanded = false; onSplitToggle() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Find on Page") },
-                                leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                                onClick = { menuExpanded = false; onFindInPage() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (tab.desktopMode) "Mobile Site" else "Desktop Site") },
-                                leadingIcon = { Icon(Icons.Rounded.DesktopWindows, null) },
-                                onClick = { menuExpanded = false; onDesktopToggle() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Toggle Dusk Dark Mode") },
-                                leadingIcon = { Icon(Icons.Rounded.Palette, null) },
-                                onClick = { menuExpanded = false; onDuskToggle() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Space Color Studio") },
-                                leadingIcon = { Icon(Icons.Rounded.Palette, null) },
-                                onClick = { menuExpanded = false; onColorStudio() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Member ID Card") },
-                                leadingIcon = { Icon(Icons.Rounded.Badge, null) },
-                                onClick = { menuExpanded = false; onMemberId() },
-                            )
-                        }
+                    if (!tab.isHome && tab.isLoading) {
+                        LinearProgressIndicator(
+                            progress = { (tab.progress / 100f).coerceIn(0.08f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(2.dp).align(Alignment.BottomCenter),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = Color.Transparent,
+                        )
                     }
                 }
             }
+
+            // Tab Count Pill (Tap -> Vertical Tab Sheet | Long-press -> New Tab)
+            Surface(
+                color = capsuleBg,
+                contentColor = capsuleInk,
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, capsuleBorder),
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .height(44.dp)
+                    .combinedClickable(
+                        onClick = onTabsClick,
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onNewTabQuick()
+                        },
+                    ),
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 13.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "$spaceTabCount",
+                        color = capsuleInk,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+            }
+
+            // Quick Actions Capsule
+            Surface(
+                color = capsuleBg,
+                contentColor = capsuleInk,
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, capsuleBorder),
+                shadowElevation = 8.dp,
+                modifier = Modifier.size(44.dp).clickable(onClick = onOpenQuickActions),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.MoreHoriz, contentDescription = "Actions", tint = capsuleInk, modifier = Modifier.size(19.dp))
+                }
             }
         }
     }

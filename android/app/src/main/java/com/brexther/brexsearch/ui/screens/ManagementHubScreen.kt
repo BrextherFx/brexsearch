@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,12 +42,14 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -72,6 +75,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import com.brexther.brexsearch.BuildConfig
+import com.brexther.brexsearch.core.UpdateState
 import com.brexther.brexsearch.core.UrlClassifier
 import com.brexther.brexsearch.model.AiProviderKind
 import com.brexther.brexsearch.model.ManagementSection
@@ -104,7 +109,8 @@ fun ManagementHubScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .imePadding(),
         ) {
             // Top Management Header
             Row(
@@ -587,6 +593,64 @@ fun ManagementHubScreen(
 
                     ManagementSection.SETTINGS_AI -> {
                         item {
+                            SectionBlock("Software Updates (GitHub Releases)") {
+                                val st = state.updateState
+                                val statusLine = when (st) {
+                                    is UpdateState.Idle -> "Current build: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+                                    is UpdateState.Checking -> "Checking GitHub Releases…"
+                                    is UpdateState.UpToDate -> "Up to date · v${st.currentVersion}"
+                                    is UpdateState.Available -> "Update available: v${st.info.versionName}"
+                                    is UpdateState.Downloading -> "Downloading v${st.info.versionName} (${(st.progress * 100).toInt()}%)"
+                                    is UpdateState.ReadyToInstall -> "Ready to install v${st.info.versionName}"
+                                    is UpdateState.Error -> "Check failed: ${st.message}"
+                                }
+                                Text(statusLine, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+
+                                if (st is UpdateState.Downloading) {
+                                    LinearProgressIndicator(
+                                        progress = { st.progress.coerceIn(0.02f, 1f) },
+                                        modifier = Modifier.fillMaxWidth().height(4.dp),
+                                    )
+                                }
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            when (st) {
+                                                is UpdateState.Available -> vm.startUpdateDownload()
+                                                is UpdateState.ReadyToInstall -> vm.installReadyUpdate(context)
+                                                else -> vm.checkForUpdates(userInitiated = true)
+                                            }
+                                        },
+                                        enabled = st !is UpdateState.Checking && st !is UpdateState.Downloading,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Icon(Icons.Rounded.SystemUpdate, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            when (st) {
+                                                is UpdateState.Available -> "Download v${st.info.versionName}"
+                                                is UpdateState.ReadyToInstall -> "Install APK"
+                                                is UpdateState.Checking -> "Checking…"
+                                                is UpdateState.Downloading -> "Downloading…"
+                                                else -> "Check for Updates"
+                                            }
+                                        )
+                                    }
+                                    if (st is UpdateState.Available || st is UpdateState.Downloading || st is UpdateState.ReadyToInstall || st is UpdateState.Error) {
+                                        OutlinedButton(onClick = { vm.setShowUpdateSheet(true) }) {
+                                            Text("Details")
+                                        }
+                                    }
+                                }
+
+                                ToggleManageRow("Auto-check updates on launch", "Quietly check GitHub Releases for new Android APKs", settings.autoCheckUpdates) { v ->
+                                    vm.updateSettings { it.copy(autoCheckUpdates = v) }
+                                }
+                            }
+                        }
+
+                        item {
                             SectionBlock("Identity, ID Card & Onboarding") {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(onClick = { vm.setShowIdCardModal(true) }, modifier = Modifier.weight(1f)) {
@@ -709,7 +773,7 @@ fun ManagementHubScreen(
 
                         item {
                             SectionBlock("Workspace Backup & Version Info") {
-                                Text("BrexSearch Android v1.0.40 (Build 10040) · Kotlin Jetpack Compose", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("BrexSearch Android v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) · Kotlin Jetpack Compose", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 OutlinedButton(
                                     onClick = {
                                         val dump = vm.exportWorkspaceJson()
